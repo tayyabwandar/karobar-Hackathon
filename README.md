@@ -12,6 +12,7 @@ Karobaar helps small retailers and wholesalers manage everyday operations—from
    - Lottie-powered Karobaar intro screen with smooth transition to the main workspace.
 2. **DM Order-to-Invoice Automator** (`lib/services/dm_order_parser.dart`, `lib/services/dm_automator_controller.dart`)
    - Parses English customer messages into structured, reviewable draft orders and posts invoices.
+
 3. **Invoices & Receipts** (`lib/screens/home_screen.dart`, `lib/screens/invoice_receipt_dialog.dart`, `lib/services/karobar_store.dart`)
    - Tracks sales, collections, receivables (*udhaar*), and generates invoice receipts.
 4. **Supplier Bill & Price-Hike Detector** (`lib/screens/supplier_bill_tab.dart`, `lib/services/supplier_bill_detector.dart`)
