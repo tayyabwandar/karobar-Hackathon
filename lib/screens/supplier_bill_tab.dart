@@ -662,7 +662,13 @@ class _HistorySection extends StatelessWidget {
             ),
             const SizedBox(height: 10),
             if (filter == PriceHikeFilter.bills)
-              ...store.supplierBills.map((bill) => _SupplierBillTile(bill: bill))
+              ...store.supplierBills.map(
+                (bill) => _SupplierBillTile(
+                  bill: bill,
+                  onDelete: () =>
+                      _confirmDeleteSupplierBill(context, store, bill),
+                ),
+              )
             else if (alerts.isEmpty)
               Container(
                 padding: const EdgeInsets.all(18),
@@ -806,9 +812,10 @@ class _HikeAlertCard extends StatelessWidget {
 }
 
 class _SupplierBillTile extends StatelessWidget {
-  const _SupplierBillTile({required this.bill});
+  const _SupplierBillTile({required this.bill, required this.onDelete});
 
   final SupplierBillRecord bill;
+  final VoidCallback onDelete;
 
   @override
   Widget build(BuildContext context) {
@@ -841,15 +848,64 @@ class _SupplierBillTile extends StatelessWidget {
             color: KarobarColors.textSecondary,
           ),
         ),
-        trailing: Text(
-          DmOrderParser.formatPkr(bill.totalAmount),
-          style: const TextStyle(
-            fontWeight: FontWeight.bold,
-            color: KarobarColors.accentSecondaryLight,
-          ),
+        trailing: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(
+              DmOrderParser.formatPkr(bill.totalAmount),
+              style: const TextStyle(
+                fontWeight: FontWeight.bold,
+                color: KarobarColors.accentSecondaryLight,
+              ),
+            ),
+            const SizedBox(width: 4),
+            IconButton(
+              tooltip: 'Delete supplier bill',
+              visualDensity: VisualDensity.compact,
+              icon: const Icon(
+                Icons.delete_outline_rounded,
+                size: 18,
+                color: KarobarColors.danger,
+              ),
+              onPressed: onDelete,
+            ),
+          ],
         ),
       ),
     );
+  }
+}
+
+Future<void> _confirmDeleteSupplierBill(
+  BuildContext context,
+  KarobarStore store,
+  SupplierBillRecord bill,
+) async {
+  final confirmed = await showDialog<bool>(
+    context: context,
+    builder: (ctx) => AlertDialog(
+      title: Text('Delete ${bill.billNumber}?'),
+      content: Text(
+        'Remove ${bill.billNumber} (${bill.supplierName}) from supplier history?',
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(ctx).pop(false),
+          child: const Text('Cancel'),
+        ),
+        FilledButton(
+          style: FilledButton.styleFrom(backgroundColor: KarobarColors.danger),
+          onPressed: () => Navigator.of(ctx).pop(true),
+          child: const Text('Delete'),
+        ),
+      ],
+    ),
+  );
+  if (confirmed == true) {
+    store.deleteSupplierBill(bill.billNumber);
+    if (context.mounted) {
+      showKarobarSnack(context, '${bill.billNumber} deleted.');
+    }
   }
 }
 

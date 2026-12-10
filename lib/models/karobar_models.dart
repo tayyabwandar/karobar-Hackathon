@@ -167,17 +167,25 @@ class InvoiceRecord {
     return InvoiceStatus.unpaid;
   }
 
-  InvoiceRecord copyWith({double? paidAmount}) {
+  InvoiceRecord copyWith({
+    String? customerName,
+    String? customerPhone,
+    OrderChannel? channel,
+    List<OrderItem>? items,
+    double? discount,
+    double? deliveryFee,
+    double? paidAmount,
+  }) {
     return InvoiceRecord(
       invoiceNumber: invoiceNumber,
       createdAt: createdAt,
-      customerName: customerName,
-      customerPhone: customerPhone,
-      channel: channel,
-      items: items,
+      customerName: customerName ?? this.customerName,
+      customerPhone: customerPhone ?? this.customerPhone,
+      channel: channel ?? this.channel,
+      items: items ?? this.items,
       rawMessage: rawMessage,
-      discount: discount,
-      deliveryFee: deliveryFee,
+      discount: discount ?? this.discount,
+      deliveryFee: deliveryFee ?? this.deliveryFee,
       paidAmount: paidAmount ?? this.paidAmount,
     );
   }

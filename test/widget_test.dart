@@ -412,4 +412,71 @@ Advance: 2000
       findsOneWidget,
     );
   });
+
+  test('KarobarStore supports editing and deleting invoices, bills, and SKUs', () {
+    final store = KarobarStore();
+    final initialInvoiceCount = store.invoices.length;
+    final targetInv = store.invoices.first;
+
+    // Update invoice paid amount and customer name.
+    final updated = targetInv.copyWith(
+      customerName: 'Updated Customer',
+      paidAmount: targetInv.grandTotal,
+    );
+    expect(store.updateInvoice(updated), isTrue);
+    final fetched = store.invoices.firstWhere(
+      (i) => i.invoiceNumber == targetInv.invoiceNumber,
+    );
+    expect(fetched.customerName, 'Updated Customer');
+    expect(fetched.balanceDue, 0);
+
+    // Delete invoice and verify ledger entries are cleaned up.
+    expect(store.deleteInvoice(targetInv.invoiceNumber), isTrue);
+    expect(store.invoices.length, initialInvoiceCount - 1);
+    expect(
+      store.ledgerEntries.where((e) => e.invoiceNumber == targetInv.invoiceNumber),
+      isEmpty,
+    );
+
+    // Delete supplier bill.
+    final initialBillCount = store.supplierBills.length;
+    final billNum = store.supplierBills.first.billNumber;
+    expect(store.deleteSupplierBill(billNum), isTrue);
+    expect(store.supplierBills.length, initialBillCount - 1);
+
+    // Add, update, and delete wholesale SKU.
+    final initialSkuCount = store.reorderSuggestions.length;
+    store.addOrUpdateStockItem(
+      const WholesaleStockItem(
+        name: 'Green Tea Pack',
+        unit: 'pack',
+        currentStock: 5,
+        reorderPoint: 15,
+        targetStock: 40,
+        preferredSupplier: 'Lahore Wholesale Traders',
+        defaultUnitCost: 350,
+      ),
+    );
+    expect(store.reorderSuggestions.length, initialSkuCount + 1);
+
+    store.addOrUpdateStockItem(
+      const WholesaleStockItem(
+        name: 'Green Tea Family Pack',
+        unit: 'pack',
+        currentStock: 10,
+        reorderPoint: 15,
+        targetStock: 40,
+        preferredSupplier: 'Lahore Wholesale Traders',
+        defaultUnitCost: 360,
+      ),
+      previousName: 'Green Tea Pack',
+    );
+    expect(
+      store.reorderSuggestions.any((s) => s.itemName == 'Green Tea Family Pack'),
+      isTrue,
+    );
+
+    expect(store.deleteStockItem('Green Tea Family Pack'), isTrue);
+    expect(store.reorderSuggestions.length, initialSkuCount);
+  });
 }

@@ -305,6 +305,15 @@ class ReorderTab extends StatelessWidget {
                   ),
                 ),
                 const SizedBox(width: 8),
+                OutlinedButton.icon(
+                  style: OutlinedButton.styleFrom(
+                    visualDensity: VisualDensity.compact,
+                  ),
+                  onPressed: () => _showSkuEditorDialog(context, store),
+                  icon: const Icon(Icons.add_rounded, size: 16),
+                  label: const Text('Add SKU'),
+                ),
+                const SizedBox(width: 6),
                 FilterChip(
                   label: Text(
                     ctrl.onlyNeedReorder ? 'Need Reorder' : 'All SKUs',
@@ -335,8 +344,13 @@ class ReorderTab extends StatelessWidget {
                 (suggestion) => _ReorderSkuCard(
                   suggestion: suggestion,
                   strategy: ctrl.strategy,
-                  onEditStock: () =>
-                      _promptUpdateStock(context, store, suggestion),
+                  onEditStock: () => _showSkuEditorDialog(
+                    context,
+                    store,
+                    existing: suggestion.stockItem,
+                  ),
+                  onDelete: () =>
+                      _confirmDeleteSku(context, store, suggestion.stockItem),
                 ),
               ),
           ],
@@ -345,24 +359,189 @@ class ReorderTab extends StatelessWidget {
     );
   }
 
-  Future<void> _promptUpdateStock(
+  Future<void> _showSkuEditorDialog(
     BuildContext context,
-    KarobarStore store,
-    ReorderSuggestion suggestion,
-  ) async {
+    KarobarStore store, {
+    WholesaleStockItem? existing,
+  }) async {
+    final isEdit = existing != null;
+    final nameCtrl = TextEditingController(text: existing?.name ?? '');
+    final unitCtrl = TextEditingController(text: existing?.unit ?? 'kg');
     final stockCtrl = TextEditingController(
-      text: DmOrderParser.formatQty(suggestion.stockItem.currentStock),
+      text: existing != null
+          ? DmOrderParser.formatQty(existing.currentStock)
+          : '0',
     );
-    final saved = await showDialog<bool>(
+    final reorderCtrl = TextEditingController(
+      text: existing != null
+          ? DmOrderParser.formatQty(existing.reorderPoint)
+          : '10',
+    );
+    final targetCtrl = TextEditingController(
+      text: existing != null
+          ? DmOrderParser.formatQty(existing.targetStock)
+          : '50',
+    );
+    final supplierCtrl = TextEditingController(
+      text: existing?.preferredSupplier ?? 'Lahore Wholesale Traders',
+    );
+    final costCtrl = TextEditingController(
+      text: existing != null
+          ? DmOrderParser.formatQty(existing.defaultUnitCost)
+          : '100',
+    );
+
+    final saved = await showDialog<WholesaleStockItem>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: Text('Stock Level: ${suggestion.itemName}'),
-        content: TextField(
-          controller: stockCtrl,
-          keyboardType: const TextInputType.numberWithOptions(decimal: true),
-          decoration: InputDecoration(
-            labelText: 'Current Stock (${suggestion.unit})',
+        title: Text(isEdit ? 'Edit SKU: ${existing.name}' : 'Add Wholesale SKU'),
+        content: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              TextField(
+                controller: nameCtrl,
+                decoration: const InputDecoration(labelText: 'Item Name'),
+              ),
+              const SizedBox(height: 8),
+              Row(
+                children: [
+                  Expanded(
+                    child: TextField(
+                      controller: unitCtrl,
+                      decoration: const InputDecoration(labelText: 'Unit'),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: TextField(
+                      controller: stockCtrl,
+                      keyboardType: const TextInputType.numberWithOptions(
+                        decimal: true,
+                      ),
+                      decoration: const InputDecoration(
+                        labelText: 'Current Stock',
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 8),
+              Row(
+                children: [
+                  Expanded(
+                    child: TextField(
+                      controller: reorderCtrl,
+                      keyboardType: const TextInputType.numberWithOptions(
+                        decimal: true,
+                      ),
+                      decoration: const InputDecoration(
+                        labelText: 'Reorder Point',
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: TextField(
+                      controller: targetCtrl,
+                      keyboardType: const TextInputType.numberWithOptions(
+                        decimal: true,
+                      ),
+                      decoration: const InputDecoration(
+                        labelText: 'Target Stock',
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 8),
+              TextField(
+                controller: supplierCtrl,
+                decoration: const InputDecoration(
+                  labelText: 'Preferred Supplier',
+                ),
+              ),
+              const SizedBox(height: 8),
+              TextField(
+                controller: costCtrl,
+                keyboardType: const TextInputType.numberWithOptions(
+                  decimal: true,
+                ),
+                decoration: const InputDecoration(
+                  labelText: 'Default Unit Cost (Rs)',
+                ),
+              ),
+            ],
           ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () {
+              final name = nameCtrl.text.trim();
+              if (name.isEmpty) return;
+              final unit = unitCtrl.text.trim().isEmpty
+                  ? 'pcs'
+                  : unitCtrl.text.trim();
+              final stock = double.tryParse(stockCtrl.text.trim()) ?? 0;
+              final reorder = double.tryParse(reorderCtrl.text.trim()) ?? 10;
+              final target = double.tryParse(targetCtrl.text.trim()) ?? 50;
+              final cost = double.tryParse(costCtrl.text.trim()) ?? 0;
+              final supplier = supplierCtrl.text.trim().isEmpty
+                  ? 'General Supplier'
+                  : supplierCtrl.text.trim();
+
+              Navigator.of(ctx).pop(
+                WholesaleStockItem(
+                  name: name,
+                  unit: unit,
+                  currentStock: stock < 0 ? 0 : stock,
+                  reorderPoint: reorder < 0 ? 0 : reorder,
+                  targetStock: target <= 0 ? 10 : target,
+                  preferredSupplier: supplier,
+                  defaultUnitCost: cost < 0 ? 0 : cost,
+                ),
+              );
+            },
+            child: Text(isEdit ? 'Update' : 'Add'),
+          ),
+        ],
+      ),
+    );
+
+    nameCtrl.dispose();
+    unitCtrl.dispose();
+    stockCtrl.dispose();
+    reorderCtrl.dispose();
+    targetCtrl.dispose();
+    supplierCtrl.dispose();
+    costCtrl.dispose();
+
+    if (saved != null) {
+      store.addOrUpdateStockItem(saved, previousName: existing?.name);
+      if (context.mounted) {
+        showKarobarSnack(
+          context,
+          isEdit ? '${saved.name} updated.' : '${saved.name} added.',
+        );
+      }
+    }
+  }
+
+  Future<void> _confirmDeleteSku(
+    BuildContext context,
+    KarobarStore store,
+    WholesaleStockItem item,
+  ) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text('Delete ${item.name}?'),
+        content: const Text(
+          'Remove this SKU from your wholesale reorder catalog?',
         ),
         actions: [
           TextButton(
@@ -370,19 +549,19 @@ class ReorderTab extends StatelessWidget {
             child: const Text('Cancel'),
           ),
           FilledButton(
+            style: FilledButton.styleFrom(backgroundColor: KarobarColors.danger),
             onPressed: () => Navigator.of(ctx).pop(true),
-            child: const Text('Update'),
+            child: const Text('Delete'),
           ),
         ],
       ),
     );
-    if (saved == true) {
-      final qty = double.tryParse(stockCtrl.text.trim());
-      if (qty != null && qty >= 0) {
-        store.updateStockLevel(suggestion.itemName, qty);
+    if (confirmed == true) {
+      store.deleteStockItem(item.name);
+      if (context.mounted) {
+        showKarobarSnack(context, '${item.name} removed.');
       }
     }
-    stockCtrl.dispose();
   }
 }
 
@@ -391,11 +570,13 @@ class _ReorderSkuCard extends StatelessWidget {
     required this.suggestion,
     required this.strategy,
     required this.onEditStock,
+    required this.onDelete,
   });
 
   final ReorderSuggestion suggestion;
   final NegotiationStrategy strategy;
   final VoidCallback onEditStock;
+  final VoidCallback onDelete;
 
   @override
   Widget build(BuildContext context) {
@@ -464,6 +645,16 @@ class _ReorderSkuCard extends StatelessWidget {
                         color: urgencyColor,
                       ),
                     ),
+                  ),
+                  IconButton(
+                    tooltip: 'Delete SKU',
+                    visualDensity: VisualDensity.compact,
+                    icon: const Icon(
+                      Icons.delete_outline_rounded,
+                      size: 18,
+                      color: KarobarColors.danger,
+                    ),
+                    onPressed: onDelete,
                   ),
                 ],
               ),

@@ -98,20 +98,6 @@ class KarobarHomeScreen extends StatelessWidget {
         ),
         actions: [
           IconButton(
-            tooltip: 'Karobaar AI Chatbot',
-            onPressed: () {
-              Navigator.of(context).push(
-                MaterialPageRoute<void>(
-                  builder: (_) => const KarobarAiChatScreen(),
-                ),
-              );
-            },
-            icon: const Icon(
-              Icons.auto_awesome_rounded,
-              color: KarobarColors.accentSecondaryLight,
-            ),
-          ),
-          IconButton(
             tooltip: 'Replay Splash Animation',
             onPressed: () {
               Navigator.of(context).pushReplacement(
@@ -1210,6 +1196,35 @@ class _InvoicesTab extends StatelessWidget {
                                       ),
                                     ],
                                   ),
+                                  const SizedBox(width: 4),
+                                  IconButton(
+                                    tooltip: 'Edit invoice',
+                                    visualDensity: VisualDensity.compact,
+                                    icon: const Icon(
+                                      Icons.edit_outlined,
+                                      size: 18,
+                                      color: KarobarColors.textSecondary,
+                                    ),
+                                    onPressed: () => _showEditInvoiceDialog(
+                                      context,
+                                      store,
+                                      inv,
+                                    ),
+                                  ),
+                                  IconButton(
+                                    tooltip: 'Delete invoice',
+                                    visualDensity: VisualDensity.compact,
+                                    icon: const Icon(
+                                      Icons.delete_outline_rounded,
+                                      size: 18,
+                                      color: KarobarColors.danger,
+                                    ),
+                                    onPressed: () => _confirmDeleteInvoice(
+                                      context,
+                                      store,
+                                      inv,
+                                    ),
+                                  ),
                                 ],
                               ),
                             ),
@@ -1222,6 +1237,151 @@ class _InvoicesTab extends StatelessWidget {
         );
       },
     );
+  }
+}
+
+Future<void> _showEditInvoiceDialog(
+  BuildContext context,
+  KarobarStore store,
+  InvoiceRecord inv,
+) async {
+  final nameCtrl = TextEditingController(text: inv.customerName);
+  final phoneCtrl = TextEditingController(text: inv.customerPhone);
+  final discountCtrl = TextEditingController(
+    text: DmOrderParser.formatQty(inv.discount),
+  );
+  final deliveryCtrl = TextEditingController(
+    text: DmOrderParser.formatQty(inv.deliveryFee),
+  );
+  final paidCtrl = TextEditingController(
+    text: DmOrderParser.formatQty(inv.paidAmount),
+  );
+
+  final updated = await showDialog<InvoiceRecord>(
+    context: context,
+    builder: (ctx) => AlertDialog(
+      title: Text('Edit ${inv.invoiceNumber}'),
+      content: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            TextField(
+              controller: nameCtrl,
+              decoration: const InputDecoration(labelText: 'Customer Name'),
+            ),
+            const SizedBox(height: 10),
+            TextField(
+              controller: phoneCtrl,
+              decoration: const InputDecoration(labelText: 'Phone'),
+            ),
+            const SizedBox(height: 10),
+            Row(
+              children: [
+                Expanded(
+                  child: TextField(
+                    controller: deliveryCtrl,
+                    keyboardType: const TextInputType.numberWithOptions(
+                      decimal: true,
+                    ),
+                    decoration: const InputDecoration(labelText: 'Delivery'),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: TextField(
+                    controller: discountCtrl,
+                    keyboardType: const TextInputType.numberWithOptions(
+                      decimal: true,
+                    ),
+                    decoration: const InputDecoration(labelText: 'Discount'),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 10),
+            TextField(
+              controller: paidCtrl,
+              keyboardType: const TextInputType.numberWithOptions(
+                decimal: true,
+              ),
+              decoration: const InputDecoration(labelText: 'Paid Amount (Rs)'),
+            ),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(ctx).pop(),
+          child: const Text('Cancel'),
+        ),
+        FilledButton(
+          onPressed: () {
+            final name = nameCtrl.text.trim();
+            if (name.isEmpty) return;
+            final delivery = double.tryParse(deliveryCtrl.text.trim()) ?? 0;
+            final discount = double.tryParse(discountCtrl.text.trim()) ?? 0;
+            final paid = double.tryParse(paidCtrl.text.trim()) ?? 0;
+            Navigator.of(ctx).pop(
+              inv.copyWith(
+                customerName: name,
+                customerPhone: phoneCtrl.text.trim(),
+                deliveryFee: delivery < 0 ? 0 : delivery,
+                discount: discount < 0 ? 0 : discount,
+                paidAmount: paid < 0 ? 0 : paid,
+              ),
+            );
+          },
+          child: const Text('Save'),
+        ),
+      ],
+    ),
+  );
+
+  nameCtrl.dispose();
+  phoneCtrl.dispose();
+  discountCtrl.dispose();
+  deliveryCtrl.dispose();
+  paidCtrl.dispose();
+
+  if (updated != null) {
+    store.updateInvoice(updated);
+    if (context.mounted) {
+      showKarobarSnack(context, '${inv.invoiceNumber} updated.');
+    }
+  }
+}
+
+Future<void> _confirmDeleteInvoice(
+  BuildContext context,
+  KarobarStore store,
+  InvoiceRecord inv,
+) async {
+  final confirmed = await showDialog<bool>(
+    context: context,
+    builder: (ctx) => AlertDialog(
+      title: Text('Delete ${inv.invoiceNumber}?'),
+      content: Text(
+        'This will remove ${inv.invoiceNumber} (${inv.customerName}) and its ledger entries.',
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(ctx).pop(false),
+          child: const Text('Cancel'),
+        ),
+        FilledButton(
+          style: FilledButton.styleFrom(backgroundColor: KarobarColors.danger),
+          onPressed: () => Navigator.of(ctx).pop(true),
+          child: const Text('Delete'),
+        ),
+      ],
+    ),
+  );
+
+  if (confirmed == true) {
+    store.deleteInvoice(inv.invoiceNumber);
+    if (context.mounted) {
+      showKarobarSnack(context, '${inv.invoiceNumber} deleted.');
+    }
   }
 }
 

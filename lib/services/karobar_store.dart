@@ -103,6 +103,47 @@ class KarobarStore extends ChangeNotifier {
     return record;
   }
 
+  /// Deletes a recorded supplier bill and recalculates price-hike & reorder state.
+  bool deleteSupplierBill(String billNumber) {
+    final before = _supplierBills.length;
+    _supplierBills.removeWhere((b) => b.billNumber == billNumber);
+    if (_supplierBills.length == before) return false;
+    _cachedHikeAlerts = null;
+    _cachedReorderSuggestions = null;
+    notifyListeners();
+    return true;
+  }
+
+  /// Adds a new wholesale SKU or updates an existing one (optionally renamed).
+  void addOrUpdateStockItem(WholesaleStockItem item, {String? previousName}) {
+    final lookupKey = SupplierBillDetector.normalizeItemKey(
+      previousName ?? item.name,
+    );
+    final idx = _stockItems.indexWhere(
+      (s) => SupplierBillDetector.normalizeItemKey(s.name) == lookupKey,
+    );
+    if (idx == -1) {
+      _stockItems.add(item);
+    } else {
+      _stockItems[idx] = item;
+    }
+    _cachedReorderSuggestions = null;
+    notifyListeners();
+  }
+
+  /// Removes a tracked wholesale SKU from the reorder catalog.
+  bool deleteStockItem(String itemName) {
+    final key = SupplierBillDetector.normalizeItemKey(itemName);
+    final before = _stockItems.length;
+    _stockItems.removeWhere(
+      (s) => SupplierBillDetector.normalizeItemKey(s.name) == key,
+    );
+    if (_stockItems.length == before) return false;
+    _cachedReorderSuggestions = null;
+    notifyListeners();
+    return true;
+  }
+
   /// Prioritized wholesale reorder suggestions combining stock, sales & hikes.
   List<ReorderSuggestion> get reorderSuggestions {
     if (_cachedReorderSuggestions != null) return _cachedReorderSuggestions!;
@@ -268,6 +309,72 @@ class KarobarStore extends ChangeNotifier {
     _cachedReorderSuggestions = null;
     notifyListeners();
     return invoice;
+  }
+
+  /// Updates an existing invoice's editable fields and synchronizes its ledger entries.
+  bool updateInvoice(InvoiceRecord updated) {
+    final idx = _invoices.indexWhere(
+      (inv) => inv.invoiceNumber == updated.invoiceNumber,
+    );
+    if (idx == -1) return false;
+
+    final clampedPaid = updated.paidAmount.clamp(0.0, updated.grandTotal);
+    final normalized = updated.copyWith(paidAmount: clampedPaid);
+    _invoices[idx] = normalized;
+
+    // Replace ledger entries tied to this invoice so totals stay consistent.
+    _ledgerEntries.removeWhere(
+      (e) => e.invoiceNumber == normalized.invoiceNumber,
+    );
+    _ledgerEntries.insert(
+      0,
+      LedgerEntry(
+        id: 'LED-${_nextLedgerSeq++}',
+        customerName: normalized.customerName,
+        customerPhone: normalized.customerPhone,
+        invoiceNumber: normalized.invoiceNumber,
+        date: normalized.createdAt,
+        type: LedgerEntryType.debit,
+        amount: normalized.grandTotal,
+        note:
+            '${normalized.channel.label} Order Invoice (${normalized.items.length} items)',
+      ),
+    );
+    if (normalized.paidAmount > 0) {
+      _ledgerEntries.insert(
+        0,
+        LedgerEntry(
+          id: 'LED-${_nextLedgerSeq++}',
+          customerName: normalized.customerName,
+          customerPhone: normalized.customerPhone,
+          invoiceNumber: normalized.invoiceNumber,
+          date: DateTime.now(),
+          type: LedgerEntryType.credit,
+          amount: normalized.paidAmount,
+          note: 'Payment recorded for ${normalized.invoiceNumber}',
+        ),
+      );
+    }
+
+    _cachedLedgers = null;
+    _cachedCreditProfiles = null;
+    _cachedReorderSuggestions = null;
+    notifyListeners();
+    return true;
+  }
+
+  /// Deletes an invoice and its associated ledger entries.
+  bool deleteInvoice(String invoiceNumber) {
+    final before = _invoices.length;
+    _invoices.removeWhere((inv) => inv.invoiceNumber == invoiceNumber);
+    if (_invoices.length == before) return false;
+
+    _ledgerEntries.removeWhere((e) => e.invoiceNumber == invoiceNumber);
+    _cachedLedgers = null;
+    _cachedCreditProfiles = null;
+    _cachedReorderSuggestions = null;
+    notifyListeners();
+    return true;
   }
 
   /// Records a payment against a customer's ledger and settles matching
