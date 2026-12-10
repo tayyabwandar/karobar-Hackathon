@@ -1,8 +1,8 @@
-# Karobaar (کاروبار)
+# Karobaar
 
 **AI-powered retail & wholesale shop operations assistant built with Flutter.**
 
-Karobaar helps small retailers and wholesalers manage everyday operations—from converting English/Urdu customer DMs into invoices, detecting supplier price hikes, and tracking customer credit (*udhaar*) risk, to drafting bulk reorder RFQs and chatting with a live-context Gemini AI assistant.
+Karobaar helps small retailers and wholesalers manage everyday operations—from converting English customer DMs into invoices, detecting supplier price hikes, and tracking customer credit (*udhaar*) risk, to drafting bulk reorder RFQs and chatting with a live-context Gemini AI assistant.
 
 ---
 
@@ -11,7 +11,7 @@ Karobaar helps small retailers and wholesalers manage everyday operations—from
 1. **Animated Splash Screen** (`lib/screens/splash_screen.dart`)
    - Lottie-powered Karobaar intro screen with smooth transition to the main workspace.
 2. **DM Order-to-Invoice Automator** (`lib/services/dm_order_parser.dart`, `lib/services/dm_automator_controller.dart`)
-   - Parses English and Urdu customer messages into structured, reviewable draft orders and posts invoices.
+   - Parses English customer messages into structured, reviewable draft orders and posts invoices.
 3. **Invoices & Receipts** (`lib/screens/home_screen.dart`, `lib/screens/invoice_receipt_dialog.dart`, `lib/services/karobar_store.dart`)
    - Tracks sales, collections, receivables (*udhaar*), and generates invoice receipts.
 4. **Supplier Bill & Price-Hike Detector** (`lib/screens/supplier_bill_tab.dart`, `lib/services/supplier_bill_detector.dart`)

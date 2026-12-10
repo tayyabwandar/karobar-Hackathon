@@ -51,6 +51,17 @@ Paid: 5000''',
 6 pcs Milk Pack @ 290
 Add to credit ledger''',
     ),
+    DmSampleTemplate(
+      title: 'Wholesale Kiryana Order',
+      channel: OrderChannel.whatsapp,
+      message: '''Name: Madina Kiryana Store
+Phone: 0302-5544332
+10 kg Basmati Rice @ 385
+15 kg Sugar @ 155
+6 bottle Cooking Oil @ 540
+Delivery: 200
+Advance: 3000''',
+    ),
   ];
 
   static final RegExp _phoneRegex = RegExp(r'(?:\+92|0)?3\d{2}[-\s]?\d{7}');
