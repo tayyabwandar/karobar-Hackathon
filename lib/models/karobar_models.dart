@@ -136,6 +136,7 @@ class InvoiceRecord {
     this.discount = 0,
     this.deliveryFee = 0,
     this.paidAmount = 0,
+    this.ledgerUpdated = true,
   });
 
   final String invoiceNumber;
@@ -148,6 +149,7 @@ class InvoiceRecord {
   final double discount;
   final double deliveryFee;
   final double paidAmount;
+  final bool ledgerUpdated;
 
   double get subtotal => items.fold(0, (sum, item) => sum + item.lineTotal);
 
@@ -167,18 +169,29 @@ class InvoiceRecord {
     return InvoiceStatus.unpaid;
   }
 
-  InvoiceRecord copyWith({double? paidAmount}) {
+  InvoiceRecord copyWith({
+    String? customerName,
+    String? customerPhone,
+    OrderChannel? channel,
+    List<OrderItem>? items,
+    String? rawMessage,
+    double? discount,
+    double? deliveryFee,
+    double? paidAmount,
+    bool? ledgerUpdated,
+  }) {
     return InvoiceRecord(
       invoiceNumber: invoiceNumber,
       createdAt: createdAt,
-      customerName: customerName,
-      customerPhone: customerPhone,
-      channel: channel,
-      items: items,
-      rawMessage: rawMessage,
-      discount: discount,
-      deliveryFee: deliveryFee,
+      customerName: customerName ?? this.customerName,
+      customerPhone: customerPhone ?? this.customerPhone,
+      channel: channel ?? this.channel,
+      items: items ?? this.items,
+      rawMessage: rawMessage ?? this.rawMessage,
+      discount: discount ?? this.discount,
+      deliveryFee: deliveryFee ?? this.deliveryFee,
       paidAmount: paidAmount ?? this.paidAmount,
+      ledgerUpdated: ledgerUpdated ?? this.ledgerUpdated,
     );
   }
 }
@@ -194,6 +207,9 @@ class LedgerEntry {
     required this.amount,
     required this.note,
     this.invoiceNumber,
+    this.shopOrCompanyName = '',
+    this.returnDate,
+    this.proofImagePath,
   });
 
   final String id;
@@ -204,6 +220,9 @@ class LedgerEntry {
   final double amount;
   final String note;
   final String? invoiceNumber;
+  final String shopOrCompanyName;
+  final DateTime? returnDate;
+  final String? proofImagePath;
 }
 
 /// Aggregated customer ledger summary.
@@ -214,6 +233,8 @@ class CustomerLedgerSummary {
     required this.totalBilled,
     required this.totalPaid,
     required this.entries,
+    this.shopOrCompanyName = '',
+    this.nextReturnDate,
   });
 
   final String customerName;
@@ -221,6 +242,8 @@ class CustomerLedgerSummary {
   final double totalBilled;
   final double totalPaid;
   final List<LedgerEntry> entries;
+  final String shopOrCompanyName;
+  final DateTime? nextReturnDate;
 
   double get balanceDue {
     final due = totalBilled - totalPaid;

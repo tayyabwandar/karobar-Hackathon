@@ -857,90 +857,12 @@ Future<void> _showAddSupplierItemDialog(
   BuildContext context,
   SupplierDetectorController ctrl,
 ) async {
-  final nameCtrl = TextEditingController();
-  final qtyCtrl = TextEditingController(text: '1');
-  final unitCtrl = TextEditingController(text: 'kg');
-  final priceCtrl = TextEditingController();
-
-  final created = await showDialog<OrderItem>(
-    context: context,
-    builder: (ctx) => AlertDialog(
-      title: const Text('Add Supplier Line Item'),
-      content: SingleChildScrollView(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            TextField(
-              controller: nameCtrl,
-              decoration: const InputDecoration(labelText: 'Item Name'),
-            ),
-            const SizedBox(height: 10),
-            Row(
-              children: [
-                Expanded(
-                  child: TextField(
-                    controller: qtyCtrl,
-                    keyboardType: const TextInputType.numberWithOptions(
-                      decimal: true,
-                    ),
-                    decoration: const InputDecoration(labelText: 'Qty'),
-                  ),
-                ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: TextField(
-                    controller: unitCtrl,
-                    decoration: const InputDecoration(
-                      labelText: 'Unit (kg/pcs)',
-                    ),
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 10),
-            TextField(
-              controller: priceCtrl,
-              keyboardType: const TextInputType.numberWithOptions(
-                decimal: true,
-              ),
-              decoration: const InputDecoration(labelText: 'Unit Cost (Rs)'),
-            ),
-          ],
-        ),
-      ),
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.of(ctx).pop(),
-          child: const Text('Cancel'),
-        ),
-        FilledButton(
-          onPressed: () {
-            final name = nameCtrl.text.trim();
-            final qty = double.tryParse(qtyCtrl.text.trim()) ?? 1;
-            final price = double.tryParse(priceCtrl.text.trim()) ?? 0;
-            if (name.isEmpty || price <= 0) return;
-            Navigator.of(ctx).pop(
-              OrderItem(
-                name: name,
-                quantity: qty <= 0 ? 1 : qty,
-                unit: unitCtrl.text.trim().isEmpty
-                    ? 'pcs'
-                    : unitCtrl.text.trim(),
-                unitPrice: price,
-              ),
-            );
-          },
-          child: const Text('Add'),
-        ),
-      ],
-    ),
+  final created = await showAddOrderItemDialog(
+    context,
+    title: 'Add Supplier Line Item',
+    defaultUnit: 'kg',
+    priceLabel: 'Unit Cost (Rs)',
   );
-
-  nameCtrl.dispose();
-  qtyCtrl.dispose();
-  unitCtrl.dispose();
-  priceCtrl.dispose();
-
   if (created != null) {
     ctrl.addItem(created);
   }

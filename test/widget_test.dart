@@ -12,6 +12,7 @@ import 'package:karobar/screens/splash_screen.dart';
 import 'package:karobar/services/ai_chat_controller.dart';
 import 'package:karobar/services/dm_order_parser.dart';
 import 'package:karobar/services/gemini_business_service.dart';
+import 'package:karobar/services/invoice_pdf_service.dart';
 import 'package:karobar/services/karobar_store.dart';
 import 'package:karobar/services/reorder_negotiation_engine.dart';
 import 'package:karobar/services/supplier_bill_detector.dart';
@@ -99,33 +100,45 @@ Advance: 2000
     expect(store.totalHikeExtraCost, 4390);
   });
 
-  test('CreditRiskEngine scores overdue credit and runs auto-reminder sweep', () {
+  test('CreditRiskEngine scores overdue manual & invoice credit and runs reminders', () {
     final store = KarobarStore();
+    expect(store.invoices, isEmpty);
+    expect(store.creditProfiles, isEmpty);
+
+    // Add an overdue manual lending entry (passed return date & > Rs 10,000 limit)
+    store.addManualLedgerEntry(
+      customerName: 'Usman Traders',
+      shopOrCompanyName: 'Usman Wholesale',
+      customerPhone: '0333-1112233',
+      amount: 14500,
+      lendingDate: DateTime.now().subtract(const Duration(days: 15)),
+      returnDate: DateTime.now().subtract(const Duration(days: 3)),
+    );
+
+    // Add a settled customer invoice
+    final paidOrder = DmOrderParser.parse(
+      DmOrderParser.sampleTemplates[1].message,
+      channel: OrderChannel.instagram,
+    ).copyWith(paidAmount: 9750);
+    store.createInvoiceFromParsedOrder(paidOrder);
+
     final profiles = store.creditProfiles;
+    final usman = profiles.firstWhere((p) => p.customerName == 'Usman Traders');
+    expect(usman.riskLevel, CreditRiskLevel.high);
+    expect(usman.riskScore, greaterThanOrEqualTo(65));
+    expect(usman.recommendedTone, ReminderTone.urgent);
+    expect(usman.summary.shopOrCompanyName, 'Usman Wholesale');
+    expect(usman.summary.customerPhone, '0333-1112233');
 
-    // Seeded Bilal Kiryana Mart is 18 days overdue & over Rs 12,000 limit => High Risk
-    final bilal = profiles.firstWhere(
-      (p) => p.customerName == 'Bilal Kiryana Mart',
-    );
-    expect(bilal.riskLevel, CreditRiskLevel.high);
-    expect(bilal.riskScore, greaterThanOrEqualTo(65));
-    expect(bilal.recommendedTone, ReminderTone.urgent);
+    final sana = profiles.firstWhere((p) => p.customerName == 'Sana Tariq');
+    expect(sana.riskLevel, CreditRiskLevel.low);
+    expect(sana.riskScore, 0);
 
-    // Seeded Maryam Collection is fully paid => Low Risk (0)
-    final maryam = profiles.firstWhere(
-      (p) => p.customerName == 'Maryam Collection',
-    );
-    expect(maryam.riskLevel, CreditRiskLevel.low);
-    expect(maryam.riskScore, 0);
-
-    // Run automated reminder sweep across due accounts (Bilal + Zahid)
-    final initialDueCount = store.dueAutoReminders.length;
-    expect(initialDueCount, 2);
-
+    expect(store.dueAutoReminders.length, 1);
     final batch = store.triggerAutoReminderSweep();
-    expect(batch.length, 2);
+    expect(batch.length, 1);
     expect(store.dueAutoReminders.length, 0);
-    expect(store.reminderLogs.length, 2);
+    expect(store.reminderLogs.length, 1);
   });
 
   test('ReorderNegotiationEngine drafts bulk RFQs and restocks inventory', () {
@@ -160,6 +173,14 @@ Advance: 2000
 
   test('GeminiBusinessService injects live Karobaar data and parses reply', () async {
     final store = KarobarStore();
+    store.addManualLedgerEntry(
+      customerName: 'Bilal Kiryana Mart',
+      shopOrCompanyName: 'Bilal Store',
+      customerPhone: '0333-9120455',
+      amount: 14650,
+      lendingDate: DateTime.now().subtract(const Duration(days: 10)),
+      returnDate: DateTime.now().subtract(const Duration(days: 2)),
+    );
     late Map<String, String> capturedHeaders;
     late Map<String, dynamic> capturedBody;
 
@@ -204,6 +225,17 @@ Advance: 2000
     service.dispose();
   });
 
+  test('InvoicePdfService generates valid PDF bytes for an invoice', () async {
+    final store = KarobarStore();
+    final parsed = DmOrderParser.parse(
+      DmOrderParser.sampleTemplates[0].message,
+    );
+    final invoice = store.createInvoiceFromParsedOrder(parsed);
+    final pdfBytes = await InvoicePdfService.buildInvoicePdfBytes(invoice);
+    expect(pdfBytes.length, greaterThan(500));
+    expect(utf8.decode(pdfBytes.sublist(0, 4)), '%PDF');
+  });
+
   testWidgets(
     'Karobaar Lottie splash transitions to Provider DM automator & ledger',
     (WidgetTester tester) async {
@@ -231,6 +263,27 @@ Advance: 2000
       final scaffold = tester.widget<Scaffold>(find.byType(Scaffold).first);
       expect(scaffold.backgroundColor, KarobarColors.bgCanvas);
 
+      // Tap Billing module card -> add manual item -> must not crash on dispose!
+      await tester.tap(find.text('Billing'));
+      await tester.pumpAndSettle();
+      expect(find.text('Add Line Item'), findsOneWidget);
+      await tester.enterText(
+        find.widgetWithText(TextField, 'Item Name'),
+        'Test Spice Pack',
+      );
+      await tester.enterText(
+        find.widgetWithText(TextField, 'Unit Price (Rs)'),
+        '120',
+      );
+      await tester.tap(find.text('Add'));
+      await tester.pumpAndSettle();
+      expect(find.text('Test Spice Pack'), findsOneWidget);
+
+      // Verify Orders tab UI cleanup (no channel chips or Paste button; single Scan Order)
+      expect(find.text('Paste'), findsNothing);
+      expect(find.text('Facebook'), findsNothing);
+      expect(find.text('Scan Order'), findsOneWidget);
+
       // Tap first quick-demo DM template to auto-parse it.
       await tester.tap(find.text('WhatsApp Grocery Order'));
       await tester.pumpAndSettle();
@@ -238,26 +291,37 @@ Advance: 2000
       await tester.pumpAndSettle();
 
       expect(find.text('Invoice Draft Preview'), findsOneWidget);
-      expect(find.text('Generate Invoice & Update Ledger'), findsOneWidget);
+      expect(find.text('Generate Invoice'), findsOneWidget);
+      expect(find.text('Update Ledger'), findsOneWidget);
+      expect(find.text('Generate PDF Invoice'), findsOneWidget);
 
-      // Scroll to CTA and generate invoice + ledger entry.
-      await tester.ensureVisible(
-        find.text('Generate Invoice & Update Ledger'),
-      );
+      // Scroll to separated CTA and generate invoice without updating ledger yet.
+      await tester.ensureVisible(find.text('Generate Invoice'));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Generate Invoice & Update Ledger'));
+      await tester.tap(find.text('Generate Invoice'));
       await tester.pumpAndSettle();
 
-      // Digital invoice dialog opens with Lottie success check.
+      // Digital invoice dialog opens with Lottie success check, PDF button, and Update Ledger button.
       expect(find.text('Karobaar Digital Invoice'), findsOneWidget);
       expect(find.byType(Lottie), findsOneWidget);
-      expect(find.text('KBR-1003'), findsOneWidget);
+      expect(find.text('KBR-1001'), findsOneWidget);
+      expect(find.text('Generate PDF Invoice'), findsOneWidget);
+
+      // Sync to Ledger right from the receipt dialog!
+      final dialogUpdateLedger = find.descendant(
+        of: find.byType(Dialog),
+        matching: find.text('Update Ledger'),
+      );
+      await tester.ensureVisible(dialogUpdateLedger);
+      await tester.pumpAndSettle();
+      await tester.tap(dialogUpdateLedger);
+      await tester.pumpAndSettle();
 
       await tester.ensureVisible(find.text('Close'));
       await tester.tap(find.text('Close'));
       await tester.pumpAndSettle();
 
-      // Switch to Ledger tab and verify Risk Engine & Auto-Reminder flow.
+      // Switch to Ledger tab and verify manual entry & customer risk flow.
       await tester.tap(find.text('Ledger'));
       await tester.pumpAndSettle();
 
@@ -269,19 +333,49 @@ Advance: 2000
           .first;
 
       expect(find.text('Auto-Reminder Engine'), findsOneWidget);
-      await tester.scrollUntilVisible(
-        find.text('Bilal Kiryana Mart'),
-        200,
-        scrollable: ledgerScrollable,
-      );
-      expect(find.text('Bilal Kiryana Mart'), findsOneWidget);
-
+      expect(find.text('Add Manual Lending / Udhaar Entry'), findsOneWidget);
       await tester.scrollUntilVisible(
         find.text('Haji Aslam General Store'),
         200,
         scrollable: ledgerScrollable,
       );
       expect(find.text('Haji Aslam General Store'), findsOneWidget);
+
+      await tester.scrollUntilVisible(
+        find.text('Add Manual Lending / Udhaar Entry'),
+        -200,
+        scrollable: ledgerScrollable,
+      );
+      await tester.tap(find.text('Add Manual Lending / Udhaar Entry'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Add Manual Ledger Entry'), findsOneWidget);
+      await tester.enterText(
+        find.widgetWithText(TextField, 'Name'),
+        'Tariq Mahmood',
+      );
+      await tester.enterText(
+        find.widgetWithText(TextField, 'Shop or Company Name'),
+        'Tariq Kiryana',
+      );
+      await tester.enterText(
+        find.widgetWithText(TextField, 'Phone Number'),
+        '0321-5559988',
+      );
+      await tester.enterText(
+        find.widgetWithText(TextField, 'Amount (Rs)'),
+        '6500',
+      );
+      await tester.tap(find.text('Add Entry'));
+      await tester.pumpAndSettle();
+
+      await tester.scrollUntilVisible(
+        find.text('Tariq Mahmood'),
+        200,
+        scrollable: ledgerScrollable,
+      );
+      expect(find.text('Tariq Mahmood'), findsOneWidget);
+      expect(find.textContaining('Tariq Kiryana'), findsOneWidget);
 
       await tester.scrollUntilVisible(
         find.textContaining('Run Auto-Reminders'),
@@ -348,7 +442,7 @@ Advance: 2000
     },
   );
 
-  testWidgets('Karobaar AI Chatbot configures Gemini key and answers queries', (
+  testWidgets('Karobaar AI Chatbot works directly with preconfigured API key', (
     WidgetTester tester,
   ) async {
     final mockClient = MockClient((request) async {
@@ -360,7 +454,7 @@ Advance: 2000
                 'parts': [
                   {
                     'text':
-                        'Today you have 3 invoices and 1 high-risk Udhaar account.',
+                        'Today you have 0 invoices and all accounts are clear.',
                   },
                 ],
               },
@@ -384,18 +478,7 @@ Advance: 2000
     await tester.pumpAndSettle();
 
     expect(find.byType(KarobarAiChatScreen), findsOneWidget);
-    expect(find.text('Set Key'), findsOneWidget);
-
-    await tester.tap(find.text('Set Key'));
-    await tester.pumpAndSettle();
-
-    expect(find.text('Gemini API Settings'), findsOneWidget);
-    await tester.enterText(
-      find.widgetWithText(TextField, 'Gemini API Key'),
-      'AIzaDemoKey999',
-    );
-    await tester.tap(find.text('Save Key'));
-    await tester.pumpAndSettle();
+    expect(find.text('Set Key'), findsNothing);
 
     await tester.enterText(
       find.widgetWithText(
@@ -408,8 +491,98 @@ Advance: 2000
     await tester.pumpAndSettle();
 
     expect(
-      find.text('Today you have 3 invoices and 1 high-risk Udhaar account.'),
+      find.text('Today you have 0 invoices and all accounts are clear.'),
       findsOneWidget,
     );
+  });
+
+  test('KarobarStore updateInvoice and deleteInvoice sync ledger entries', () {
+    final store = KarobarStore();
+    final parsed = DmOrderParser.parse(
+      DmOrderParser.sampleTemplates[0].message,
+    );
+    final original = store.createInvoiceFromParsedOrder(parsed);
+    expect(original.customerName, 'Haji Aslam General Store');
+    expect(original.paidAmount, 2000);
+
+    // Edit paid amount and discount on the created invoice
+    final updated = original.copyWith(discount: 500, paidAmount: 5000);
+    expect(store.updateInvoice(updated), isTrue);
+
+    final afterEdit = store.invoices.firstWhere(
+      (i) => i.invoiceNumber == original.invoiceNumber,
+    );
+    expect(afterEdit.discount, 500);
+    expect(afterEdit.paidAmount, 5000);
+
+    final ledger = store.customerLedgers.firstWhere(
+      (l) => l.customerName == 'Haji Aslam General Store',
+    );
+    expect(ledger.totalBilled, afterEdit.grandTotal);
+    expect(ledger.totalPaid, 5000);
+    expect(ledger.balanceDue, afterEdit.balanceDue);
+
+    // Delete invoice and verify invoice and linked ledger entries are removed
+    expect(store.deleteInvoice(original.invoiceNumber), isTrue);
+    expect(
+      store.invoices.any((i) => i.invoiceNumber == original.invoiceNumber),
+      isFalse,
+    );
+    expect(
+      store.ledgerEntries.any((e) => e.invoiceNumber == original.invoiceNumber),
+      isFalse,
+    );
+  });
+
+  testWidgets('Invoices tab provides edit and delete actions per entry', (
+    WidgetTester tester,
+  ) async {
+    await tester.pumpWidget(const KarobarApp());
+    await tester.pump(const Duration(milliseconds: 3500));
+    await tester.pump(const Duration(milliseconds: 700));
+
+    // Create one real invoice from quick demo message
+    await tester.tap(find.text('Instagram Boutique DM'));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('Generate Invoice'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Generate Invoice'));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('Close'));
+    await tester.tap(find.text('Close'));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('Invoices'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Sana Tariq'), findsOneWidget);
+    expect(find.text('Edit'), findsOneWidget);
+    expect(find.text('Delete'), findsOneWidget);
+
+    // Edit the entry
+    await tester.tap(find.text('Edit').first);
+    await tester.pumpAndSettle();
+
+    expect(find.text('Edit KBR-1001'), findsOneWidget);
+    await tester.enterText(
+      find.widgetWithText(TextField, 'Customer Name'),
+      'Sana Boutique Updated',
+    );
+    await tester.tap(find.text('Save Changes'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Sana Boutique Updated'), findsOneWidget);
+    expect(find.text('Sana Tariq'), findsNothing);
+
+    // Delete the entry via confirmation dialog
+    await tester.tap(find.text('Delete').first);
+    await tester.pumpAndSettle();
+
+    expect(find.text('Delete KBR-1001?'), findsOneWidget);
+    await tester.tap(find.widgetWithText(FilledButton, 'Delete'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Sana Boutique Updated'), findsNothing);
+    expect(find.text('No invoices found.'), findsOneWidget);
   });
 }

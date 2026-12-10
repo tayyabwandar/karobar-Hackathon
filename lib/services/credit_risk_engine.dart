@@ -38,11 +38,26 @@ class CreditRiskEngine {
     final unpaidInvoices = customerInvoices
         .where((inv) => inv.balanceDue > 0.01)
         .toList();
+    final manualDebits = summary.entries
+        .where(
+          (e) => e.type == LedgerEntryType.debit && e.invoiceNumber == null,
+        )
+        .toList();
 
     int oldestDays = 0;
     for (final inv in unpaidInvoices) {
       final age = currentTime.difference(inv.createdAt).inDays;
       if (age > oldestDays) oldestDays = age;
+    }
+    int overdueReturnDays = 0;
+    for (final entry in manualDebits) {
+      final age = currentTime.difference(entry.date).inDays;
+      if (age > oldestDays) oldestDays = age;
+      final rDate = entry.returnDate;
+      if (rDate != null && currentTime.isAfter(rDate)) {
+        final pastDays = currentTime.difference(rDate).inDays;
+        if (pastDays > overdueReturnDays) overdueReturnDays = pastDays;
+      }
     }
 
     int score = 0;
@@ -69,16 +84,24 @@ class CreditRiskEngine {
       score += 8;
     }
 
-    // 2. Aging / overdue duration (up to 35 pts)
-    if (oldestDays >= 14) {
+    // 2. Aging / overdue / passed return-date duration (up to 35 pts)
+    final effectiveAgingDays = overdueReturnDays > 0
+        ? (oldestDays > overdueReturnDays + 7
+              ? oldestDays
+              : overdueReturnDays + 7)
+        : oldestDays;
+    if (overdueReturnDays > 0) {
+      reasons.add('Return date passed $overdueReturnDays day(s) ago');
+    }
+    if (effectiveAgingDays >= 14) {
       score += 35;
-      reasons.add('Overdue by $oldestDays days');
-    } else if (oldestDays >= 7) {
+      if (oldestDays >= 14) reasons.add('Overdue by $oldestDays days');
+    } else if (effectiveAgingDays >= 7) {
       score += 22;
-      reasons.add('Pending for $oldestDays days');
-    } else if (oldestDays >= 3) {
+      if (oldestDays >= 7) reasons.add('Pending for $oldestDays days');
+    } else if (effectiveAgingDays >= 3) {
       score += 10;
-      reasons.add('Open balance for $oldestDays days');
+      if (oldestDays >= 3) reasons.add('Open balance for $oldestDays days');
     }
 
     // 3. Unpaid invoice concentration (up to 20 pts)
@@ -156,6 +179,9 @@ class CreditRiskEngine {
     final ageNote = profile.oldestUnpaidDays > 0
         ? ' (oldest pending: ${profile.oldestUnpaidDays} days)'
         : '';
+    final scopeNote = profile.unpaidInvoiceCount > 0
+        ? ' across ${profile.unpaidInvoiceCount} invoice(s)'
+        : '';
 
     return switch (chosenTone) {
       ReminderTone.gentle =>
@@ -165,7 +191,7 @@ class CreditRiskEngine {
             'Whenever convenient, please share payment confirmation. Thank you!\n— Karobaar',
       ReminderTone.firm =>
         'Hello ${profile.customerName},\n'
-            'Per your Karobaar ledger, *$due* remains unpaid across ${profile.unpaidInvoiceCount} invoice(s)$ageNote.\n'
+            'Per your Karobaar ledger, *$due* remains unpaid$scopeNote$ageNote.\n'
             'Please arrange settlement at your earliest so we can keep your credit limit (${DmOrderParser.formatPkr(profile.creditLimit)}) active.\n'
             'Reply once transferred. Thank you!\n— Karobaar',
       ReminderTone.urgent =>

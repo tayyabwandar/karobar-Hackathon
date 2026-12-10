@@ -1,4 +1,7 @@
+import 'dart:io';
+
 import 'package:flutter/services.dart';
+import 'package:image_picker/image_picker.dart';
 import 'package:lottie/lottie.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
@@ -33,7 +36,10 @@ class LedgerRiskTab extends StatelessWidget {
             CreditRiskFilter.settled => p.balanceDue <= 0.01,
           };
           final matchesQuery =
-              query.isEmpty || p.customerName.toLowerCase().contains(query);
+              query.isEmpty ||
+              p.customerName.toLowerCase().contains(query) ||
+              p.summary.shopOrCompanyName.toLowerCase().contains(query) ||
+              p.summary.customerPhone.toLowerCase().contains(query);
           return matchesFilter && matchesQuery;
         }).toList();
 
@@ -159,13 +165,28 @@ class LedgerRiskTab extends StatelessWidget {
                 ],
               ),
             ),
+            const SizedBox(height: 12),
+            FilledButton.icon(
+              style: FilledButton.styleFrom(
+                padding: const EdgeInsets.symmetric(vertical: 12),
+              ),
+              onPressed: () => _openManualLedgerDialog(context),
+              icon: const Icon(
+                Icons.person_add_alt_1_rounded,
+                color: KarobarColors.accentSecondaryLight,
+              ),
+              label: const Text(
+                'Add Manual Lending / Udhaar Entry',
+                style: TextStyle(fontWeight: FontWeight.bold),
+              ),
+            ),
             const SizedBox(height: 14),
 
             TextField(
               onChanged: riskCtrl.setSearchQuery,
               style: const TextStyle(color: KarobarColors.textPrimary),
               decoration: const InputDecoration(
-                hintText: 'Search customer credit profile...',
+                hintText: 'Search name, shop, or phone...',
                 prefixIcon: Icon(Icons.search_rounded),
                 isDense: true,
               ),
@@ -188,7 +209,52 @@ class LedgerRiskTab extends StatelessWidget {
             ),
             const SizedBox(height: 12),
 
-            if (filtered.isEmpty)
+            if (profiles.isEmpty)
+              Container(
+                padding: const EdgeInsets.all(22),
+                decoration: BoxDecoration(
+                  color: KarobarColors.bgSurface,
+                  borderRadius: BorderRadius.circular(16),
+                  border: Border.all(color: KarobarColors.borderSubtle),
+                ),
+                child: Column(
+                  children: [
+                    const Icon(
+                      Icons.account_balance_wallet_outlined,
+                      size: 38,
+                      color: KarobarColors.accentSecondaryLight,
+                    ),
+                    const SizedBox(height: 10),
+                    const Text(
+                      'No Ledger Entries Yet',
+                      style: TextStyle(
+                        fontSize: 15.5,
+                        fontWeight: FontWeight.bold,
+                        color: KarobarColors.textPrimary,
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    const Text(
+                      'Add a customer lending / Udhaar record manually or sync an invoice to the ledger.',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(
+                        fontSize: 12.5,
+                        color: KarobarColors.textSecondary,
+                      ),
+                    ),
+                    const SizedBox(height: 14),
+                    OutlinedButton.icon(
+                      onPressed: () => _openManualLedgerDialog(context),
+                      icon: const Icon(
+                        Icons.add_rounded,
+                        color: KarobarColors.accentSecondaryLight,
+                      ),
+                      label: const Text('Add Manual Entry'),
+                    ),
+                  ],
+                ),
+              )
+            else if (filtered.isEmpty)
               Container(
                 padding: const EdgeInsets.all(20),
                 decoration: BoxDecoration(
@@ -458,6 +524,29 @@ class LedgerRiskTab extends StatelessWidget {
                                       color: KarobarColors.textPrimary,
                                     ),
                                   ),
+                                  if (profile
+                                          .summary
+                                          .shopOrCompanyName
+                                          .isNotEmpty ||
+                                      profile.summary.customerPhone.isNotEmpty)
+                                    Text(
+                                      [
+                                        if (profile
+                                            .summary
+                                            .shopOrCompanyName
+                                            .isNotEmpty)
+                                          profile.summary.shopOrCompanyName,
+                                        if (profile
+                                            .summary
+                                            .customerPhone
+                                            .isNotEmpty)
+                                          profile.summary.customerPhone,
+                                      ].join(' • '),
+                                      style: const TextStyle(
+                                        fontSize: 12.5,
+                                        color: KarobarColors.accentSecondaryLight,
+                                      ),
+                                    ),
                                   Text(
                                     'Limit: ${DmOrderParser.formatPkr(profile.creditLimit)} • Due: ${DmOrderParser.formatPkr(profile.balanceDue)}',
                                     style: const TextStyle(
@@ -655,12 +744,61 @@ class LedgerRiskTab extends StatelessWidget {
                                           color: KarobarColors.textPrimary,
                                         ),
                                       ),
-                                      if (entry.invoiceNumber != null)
-                                        Text(
-                                          entry.invoiceNumber!,
-                                          style: const TextStyle(
-                                            fontSize: 11.5,
-                                            color: KarobarColors.textSecondary,
+                                      Text(
+                                        [
+                                          if (entry.invoiceNumber != null)
+                                            entry.invoiceNumber!,
+                                          'Date: ${_formatLedgerDate(entry.date)}',
+                                          if (entry.returnDate != null)
+                                            'Return: ${_formatLedgerDate(entry.returnDate!)}',
+                                        ].join(' • '),
+                                        style: const TextStyle(
+                                          fontSize: 11.5,
+                                          color: KarobarColors.textSecondary,
+                                        ),
+                                      ),
+                                      if (entry.proofImagePath != null)
+                                        Padding(
+                                          padding: const EdgeInsets.only(
+                                            top: 6,
+                                          ),
+                                          child: InkWell(
+                                            onTap: () => _showProofPreviewDialog(
+                                              context,
+                                              entry.proofImagePath!,
+                                            ),
+                                            child: Row(
+                                              mainAxisSize: MainAxisSize.min,
+                                              children: [
+                                                ClipRRect(
+                                                  borderRadius:
+                                                      BorderRadius.circular(6),
+                                                  child: Image.file(
+                                                    File(entry.proofImagePath!),
+                                                    width: 28,
+                                                    height: 28,
+                                                    fit: BoxFit.cover,
+                                                    errorBuilder:
+                                                        (_, _, _) => const Icon(
+                                                          Icons.image_outlined,
+                                                          size: 18,
+                                                          color: KarobarColors
+                                                              .accentSecondaryLight,
+                                                        ),
+                                                  ),
+                                                ),
+                                                const SizedBox(width: 6),
+                                                const Text(
+                                                  'View Proof',
+                                                  style: TextStyle(
+                                                    fontSize: 11.5,
+                                                    fontWeight: FontWeight.w600,
+                                                    color: KarobarColors
+                                                        .accentSecondaryLight,
+                                                  ),
+                                                ),
+                                              ],
+                                            ),
                                           ),
                                         ),
                                     ],
@@ -697,37 +835,15 @@ class LedgerRiskTab extends StatelessWidget {
     KarobarStore store,
     CustomerCreditProfile profile,
   ) async {
-    final limitCtrl = TextEditingController(
-      text: profile.creditLimit.round().toString(),
+    final newLimit = await showNumberInputDialog(
+      context,
+      title: 'Credit Limit: ${profile.customerName}',
+      labelText: 'Credit Limit (Rs)',
+      initialValue: profile.creditLimit.round().toString(),
     );
-    final saved = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: Text('Credit Limit: ${profile.customerName}'),
-        content: TextField(
-          controller: limitCtrl,
-          keyboardType: TextInputType.number,
-          decoration: const InputDecoration(labelText: 'Credit Limit (Rs)'),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop(false),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.of(ctx).pop(true),
-            child: const Text('Update'),
-          ),
-        ],
-      ),
-    );
-    if (saved == true) {
-      final newLimit = double.tryParse(limitCtrl.text.trim()) ?? 0;
-      if (newLimit > 0) {
-        store.setCustomerCreditLimit(profile.customerName, newLimit);
-      }
+    if (newLimit != null && newLimit > 0) {
+      store.setCustomerCreditLimit(profile.customerName, newLimit);
     }
-    limitCtrl.dispose();
   }
 
   Future<void> _promptRecordCustomerPayment(
@@ -736,66 +852,62 @@ class LedgerRiskTab extends StatelessWidget {
     CustomerLedgerSummary summary,
   ) async {
     final ctrl = context.read<DmAutomatorController>();
-    final amountCtrl = TextEditingController(
-      text: summary.balanceDue > 0 ? ctrl.cleanNum(summary.balanceDue) : '',
+    final result = await showRecordPaymentDialog(
+      context,
+      title: 'Payment: ${summary.customerName}',
+      initialAmount: summary.balanceDue > 0
+          ? ctrl.cleanNum(summary.balanceDue)
+          : '',
+      defaultNote: 'Ledger payment',
+      noteLabel: 'Details / Reference',
     );
-    final noteCtrl = TextEditingController(text: 'Ledger payment');
+    if (result != null) {
+      store.recordPayment(
+        customerName: summary.customerName,
+        customerPhone: summary.customerPhone,
+        amount: result.amount,
+        note: result.note,
+      );
+      if (context.mounted) {
+        showKarobarSnack(context, 'Payment recorded in ledger.');
+      }
+    }
+  }
 
-    final confirmed = await showDialog<bool>(
+  Future<void> _openManualLedgerDialog(BuildContext context) {
+    return showDialog<void>(
+      context: context,
+      builder: (_) => const _ManualLedgerEntryDialog(),
+    );
+  }
+
+  Future<void> _showProofPreviewDialog(BuildContext context, String imagePath) {
+    return showDialog<void>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: Text('Payment: ${summary.customerName}'),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            TextField(
-              controller: amountCtrl,
-              keyboardType: const TextInputType.numberWithOptions(
-                decimal: true,
-              ),
-              decoration: const InputDecoration(labelText: 'Amount (Rs)'),
-            ),
-            const SizedBox(height: 10),
-            TextField(
-              controller: noteCtrl,
-              decoration: const InputDecoration(
-                labelText: 'Details / Reference',
+        title: const Text('Uploaded Proof'),
+        content: ClipRRect(
+          borderRadius: BorderRadius.circular(12),
+          child: Image.file(
+            File(imagePath),
+            fit: BoxFit.contain,
+            errorBuilder: (_, _, _) => const Padding(
+              padding: EdgeInsets.all(20),
+              child: Text(
+                'Proof image file is no longer available on device.',
+                style: TextStyle(color: KarobarColors.textSecondary),
               ),
             ),
-          ],
+          ),
         ),
         actions: [
           TextButton(
-            onPressed: () => Navigator.of(ctx).pop(false),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.of(ctx).pop(true),
-            child: const Text('Save'),
+            onPressed: () => Navigator.of(ctx).pop(),
+            child: const Text('Close'),
           ),
         ],
       ),
     );
-
-    if (confirmed == true) {
-      final amount = double.tryParse(amountCtrl.text.trim()) ?? 0;
-      if (amount > 0) {
-        store.recordPayment(
-          customerName: summary.customerName,
-          customerPhone: summary.customerPhone,
-          amount: amount,
-          note: noteCtrl.text.trim().isEmpty
-              ? 'Ledger payment'
-              : noteCtrl.text.trim(),
-        );
-        if (context.mounted) {
-          showKarobarSnack(context, 'Payment recorded in ledger.');
-        }
-      }
-    }
-
-    amountCtrl.dispose();
-    noteCtrl.dispose();
   }
 }
 
@@ -856,6 +968,20 @@ class _CreditProfileCard extends StatelessWidget {
                             color: KarobarColors.textPrimary,
                           ),
                         ),
+                        if (profile.summary.shopOrCompanyName.isNotEmpty ||
+                            profile.summary.customerPhone.isNotEmpty)
+                          Text(
+                            [
+                              if (profile.summary.shopOrCompanyName.isNotEmpty)
+                                profile.summary.shopOrCompanyName,
+                              if (profile.summary.customerPhone.isNotEmpty)
+                                profile.summary.customerPhone,
+                            ].join(' • '),
+                            style: const TextStyle(
+                              fontSize: 11.5,
+                              color: KarobarColors.accentSecondaryLight,
+                            ),
+                          ),
                         Text(
                           profile.riskReasons.first,
                           style: const TextStyle(
@@ -910,9 +1036,11 @@ class _CreditProfileCard extends StatelessWidget {
                     ),
                   ),
                   Text(
-                    profile.oldestUnpaidDays > 0
-                        ? '${profile.oldestUnpaidDays}d pending • ${profile.unpaidInvoiceCount} inv'
-                        : 'Paid: ${DmOrderParser.formatPkr(profile.summary.totalPaid)}',
+                    profile.summary.nextReturnDate != null
+                        ? 'Return: ${_formatLedgerDate(profile.summary.nextReturnDate!)}'
+                        : (profile.oldestUnpaidDays > 0
+                              ? '${profile.oldestUnpaidDays}d pending'
+                              : 'Paid: ${DmOrderParser.formatPkr(profile.summary.totalPaid)}'),
                     style: const TextStyle(
                       fontSize: 11.5,
                       color: KarobarColors.textSecondary,
@@ -963,6 +1091,331 @@ class _CreditProfileCard extends StatelessWidget {
           ),
         ),
       ),
+    );
+  }
+}
+
+String _formatLedgerDate(DateTime dt) {
+  const months = [
+    'Jan',
+    'Feb',
+    'Mar',
+    'Apr',
+    'May',
+    'Jun',
+    'Jul',
+    'Aug',
+    'Sep',
+    'Oct',
+    'Nov',
+    'Dec',
+  ];
+  return '${dt.day.toString().padLeft(2, '0')} ${months[dt.month - 1]} ${dt.year}';
+}
+
+class _ManualLedgerEntryDialog extends StatefulWidget {
+  const _ManualLedgerEntryDialog();
+
+  @override
+  State<_ManualLedgerEntryDialog> createState() =>
+      _ManualLedgerEntryDialogState();
+}
+
+class _ManualLedgerEntryDialogState extends State<_ManualLedgerEntryDialog> {
+  final TextEditingController _nameCtrl = TextEditingController();
+  final TextEditingController _shopCtrl = TextEditingController();
+  final TextEditingController _phoneCtrl = TextEditingController();
+  final TextEditingController _amountCtrl = TextEditingController();
+  DateTime _lendingDate = DateTime.now();
+  DateTime? _returnDate;
+  String? _proofImagePath;
+  String? _errorText;
+
+  @override
+  void dispose() {
+    _nameCtrl.dispose();
+    _shopCtrl.dispose();
+    _phoneCtrl.dispose();
+    _amountCtrl.dispose();
+    super.dispose();
+  }
+
+  Future<void> _pickLendingDate() async {
+    final picked = await showDatePicker(
+      context: context,
+      initialDate: _lendingDate,
+      firstDate: DateTime(2020),
+      lastDate: DateTime(2100),
+    );
+    if (!mounted || picked == null) return;
+    setState(() {
+      _lendingDate = picked;
+      if (_returnDate != null && _returnDate!.isBefore(picked)) {
+        _returnDate = null;
+      }
+    });
+  }
+
+  Future<void> _pickReturnDate() async {
+    final initial = _returnDate ?? _lendingDate.add(const Duration(days: 7));
+    final picked = await showDatePicker(
+      context: context,
+      initialDate: initial.isBefore(_lendingDate) ? _lendingDate : initial,
+      firstDate: _lendingDate,
+      lastDate: DateTime(2100),
+    );
+    if (!mounted || picked == null) return;
+    setState(() => _returnDate = picked);
+  }
+
+  Future<void> _pickProofImage(ImageSource source) async {
+    try {
+      final picker = ImagePicker();
+      final picked = await picker.pickImage(
+        source: source,
+        imageQuality: 80,
+      );
+      if (!mounted || picked == null) return;
+      setState(() => _proofImagePath = picked.path);
+    } catch (_) {
+      if (!mounted) return;
+      showKarobarSnack(context, 'Could not pick proof image.');
+    }
+  }
+
+  void _save() {
+    final name = _nameCtrl.text.trim();
+    final amount = double.tryParse(_amountCtrl.text.trim()) ?? 0;
+    if (name.isEmpty) {
+      setState(() => _errorText = 'Please enter customer name.');
+      return;
+    }
+    if (amount <= 0) {
+      setState(() => _errorText = 'Please enter a valid amount.');
+      return;
+    }
+
+    context.read<KarobarStore>().addManualLedgerEntry(
+      customerName: name,
+      shopOrCompanyName: _shopCtrl.text.trim(),
+      customerPhone: _phoneCtrl.text.trim(),
+      amount: amount,
+      lendingDate: _lendingDate,
+      returnDate: _returnDate,
+      proofImagePath: _proofImagePath,
+    );
+
+    Navigator.of(context).pop();
+    showKarobarSnack(context, 'Added ledger entry for $name');
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Text('Add Manual Ledger Entry'),
+      content: SizedBox(
+        width: double.maxFinite,
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              TextField(
+                controller: _nameCtrl,
+                style: const TextStyle(color: KarobarColors.textPrimary),
+                decoration: const InputDecoration(
+                  labelText: 'Name',
+                  isDense: true,
+                ),
+              ),
+              const SizedBox(height: 10),
+              TextField(
+                controller: _shopCtrl,
+                style: const TextStyle(color: KarobarColors.textPrimary),
+                decoration: const InputDecoration(
+                  labelText: 'Shop or Company Name',
+                  isDense: true,
+                ),
+              ),
+              const SizedBox(height: 10),
+              TextField(
+                controller: _phoneCtrl,
+                keyboardType: TextInputType.phone,
+                style: const TextStyle(color: KarobarColors.textPrimary),
+                decoration: const InputDecoration(
+                  labelText: 'Phone Number',
+                  isDense: true,
+                ),
+              ),
+              const SizedBox(height: 10),
+              TextField(
+                controller: _amountCtrl,
+                keyboardType: const TextInputType.numberWithOptions(
+                  decimal: true,
+                ),
+                style: const TextStyle(color: KarobarColors.textPrimary),
+                decoration: const InputDecoration(
+                  labelText: 'Amount (Rs)',
+                  isDense: true,
+                ),
+              ),
+              const SizedBox(height: 12),
+              Row(
+                children: [
+                  Expanded(
+                    child: OutlinedButton.icon(
+                      style: OutlinedButton.styleFrom(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 8,
+                          vertical: 10,
+                        ),
+                      ),
+                      onPressed: _pickLendingDate,
+                      icon: const Icon(
+                        Icons.calendar_today_rounded,
+                        size: 15,
+                        color: KarobarColors.accentSecondaryLight,
+                      ),
+                      label: Text(
+                        'Lent: ${_formatLedgerDate(_lendingDate)}',
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(fontSize: 12),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: OutlinedButton.icon(
+                      style: OutlinedButton.styleFrom(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 8,
+                          vertical: 10,
+                        ),
+                      ),
+                      onPressed: _pickReturnDate,
+                      icon: const Icon(
+                        Icons.event_available_rounded,
+                        size: 15,
+                        color: KarobarColors.accentSecondary,
+                      ),
+                      label: Text(
+                        _returnDate != null
+                            ? 'Return: ${_formatLedgerDate(_returnDate!)}'
+                            : 'Return Date',
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(fontSize: 12),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              if (_returnDate != null)
+                Align(
+                  alignment: Alignment.centerRight,
+                  child: TextButton(
+                    onPressed: () => setState(() => _returnDate = null),
+                    child: const Text(
+                      'Clear Return Date',
+                      style: TextStyle(fontSize: 11.5),
+                    ),
+                  ),
+                ),
+              const SizedBox(height: 10),
+              const Text(
+                'Proof Image (Optional)',
+                style: TextStyle(
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.w600,
+                  color: KarobarColors.textSecondary,
+                ),
+              ),
+              const SizedBox(height: 6),
+              if (_proofImagePath != null)
+                Container(
+                  margin: const EdgeInsets.only(bottom: 8),
+                  padding: const EdgeInsets.all(8),
+                  decoration: BoxDecoration(
+                    color: KarobarColors.bgCanvas,
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(color: KarobarColors.borderSubtle),
+                  ),
+                  child: Row(
+                    children: [
+                      ClipRRect(
+                        borderRadius: BorderRadius.circular(8),
+                        child: Image.file(
+                          File(_proofImagePath!),
+                          width: 48,
+                          height: 48,
+                          fit: BoxFit.cover,
+                          errorBuilder: (_, _, _) => const Icon(
+                            Icons.image_outlined,
+                            color: KarobarColors.accentSecondaryLight,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      const Expanded(
+                        child: Text(
+                          'Proof image attached',
+                          style: TextStyle(
+                            fontSize: 12.5,
+                            color: KarobarColors.textPrimary,
+                          ),
+                        ),
+                      ),
+                      IconButton(
+                        tooltip: 'Remove image',
+                        onPressed: () => setState(() => _proofImagePath = null),
+                        icon: const Icon(
+                          Icons.close_rounded,
+                          size: 18,
+                          color: KarobarColors.danger,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              Row(
+                children: [
+                  Expanded(
+                    child: OutlinedButton.icon(
+                      onPressed: () => _pickProofImage(ImageSource.gallery),
+                      icon: const Icon(Icons.photo_library_outlined, size: 17),
+                      label: const Text('Gallery'),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: OutlinedButton.icon(
+                      onPressed: () => _pickProofImage(ImageSource.camera),
+                      icon: const Icon(Icons.camera_alt_outlined, size: 17),
+                      label: const Text('Camera'),
+                    ),
+                  ),
+                ],
+              ),
+              if (_errorText != null) ...[
+                const SizedBox(height: 8),
+                Text(
+                  _errorText!,
+                  style: const TextStyle(
+                    color: KarobarColors.danger,
+                    fontSize: 12,
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('Cancel'),
+        ),
+        FilledButton(onPressed: _save, child: const Text('Add Entry')),
+      ],
     );
   }
 }

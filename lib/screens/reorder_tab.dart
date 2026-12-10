@@ -350,39 +350,15 @@ class ReorderTab extends StatelessWidget {
     KarobarStore store,
     ReorderSuggestion suggestion,
   ) async {
-    final stockCtrl = TextEditingController(
-      text: DmOrderParser.formatQty(suggestion.stockItem.currentStock),
+    final qty = await showNumberInputDialog(
+      context,
+      title: 'Stock Level: ${suggestion.itemName}',
+      labelText: 'Current Stock (${suggestion.unit})',
+      initialValue: DmOrderParser.formatQty(suggestion.stockItem.currentStock),
     );
-    final saved = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: Text('Stock Level: ${suggestion.itemName}'),
-        content: TextField(
-          controller: stockCtrl,
-          keyboardType: const TextInputType.numberWithOptions(decimal: true),
-          decoration: InputDecoration(
-            labelText: 'Current Stock (${suggestion.unit})',
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop(false),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.of(ctx).pop(true),
-            child: const Text('Update'),
-          ),
-        ],
-      ),
-    );
-    if (saved == true) {
-      final qty = double.tryParse(stockCtrl.text.trim());
-      if (qty != null && qty >= 0) {
-        store.updateStockLevel(suggestion.itemName, qty);
-      }
+    if (qty != null && qty >= 0) {
+      store.updateStockLevel(suggestion.itemName, qty);
     }
-    stockCtrl.dispose();
   }
 }
 
