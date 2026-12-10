@@ -19,7 +19,7 @@ class AiChatController extends ChangeNotifier {
         timestamp: DateTime.now(),
         text:
             'Hello! I am **Karobaar AI**, connected to your live sales, Udhaar credit risk, supplier price hikes, and wholesale stock.\n'
-            'Add your Gemini API key above and ask anything about your business!',
+            'Ask anything about your business!',
       ),
     );
     if (persistSettings) {
@@ -27,9 +27,13 @@ class AiChatController extends ChangeNotifier {
     }
   }
 
-  static const _prefsKeyApiKey = 'karobar_gemini_api_key';
   static const _prefsKeyModel = 'karobar_gemini_model';
-  static const _envApiKey = String.fromEnvironment('GEMINI_API_KEY');
+  static const _defaultApiKey =
+      'AQ.Ab8RN6LBXhsLa7EH1CLGS4nJVO4Y70qkndNwomirVQR1GiMN9w';
+  static const _envApiKey = String.fromEnvironment(
+    'GEMINI_API_KEY',
+    defaultValue: _defaultApiKey,
+  );
 
   static const List<String> quickPrompts = [
     'Who are my highest-risk Udhaar customers and what should I do?',
@@ -41,7 +45,7 @@ class AiChatController extends ChangeNotifier {
   final GeminiBusinessService _service;
   final bool persistSettings;
   final List<ChatMessage> _messages = [];
-  String _apiKey = _envApiKey;
+  final String _apiKey = _envApiKey;
   String _selectedModel = GeminiBusinessService.supportedModels.first;
   bool _isSending = false;
   int _nextMsgId = 1;
@@ -55,37 +59,15 @@ class AiChatController extends ChangeNotifier {
   Future<void> _loadSettings() async {
     try {
       final prefs = await SharedPreferences.getInstance();
-      final savedKey = prefs.getString(_prefsKeyApiKey)?.trim() ?? '';
       final savedModel = prefs.getString(_prefsKeyModel)?.trim() ?? '';
-      bool changed = false;
-
-      if (savedKey.isNotEmpty) {
-        _apiKey = savedKey;
-        changed = true;
-      }
       if (savedModel.isNotEmpty &&
           GeminiBusinessService.supportedModels.contains(savedModel)) {
         _selectedModel = savedModel;
-        changed = true;
+        notifyListeners();
       }
-      if (changed) notifyListeners();
     } catch (_) {
       // Ignore storage read errors in restricted test environments.
     }
-  }
-
-  Future<void> setApiKey(String key) async {
-    _apiKey = key.trim();
-    notifyListeners();
-    if (!persistSettings) return;
-    try {
-      final prefs = await SharedPreferences.getInstance();
-      if (_apiKey.isEmpty) {
-        await prefs.remove(_prefsKeyApiKey);
-      } else {
-        await prefs.setString(_prefsKeyApiKey, _apiKey);
-      }
-    } catch (_) {}
   }
 
   Future<void> setModel(String model) async {

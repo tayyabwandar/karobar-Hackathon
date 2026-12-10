@@ -173,6 +173,26 @@ class GeminiBusinessService {
             body: payload,
           )
           .timeout(const Duration(seconds: 30));
+
+      // Google Cloud Vertex Express keys ("AQ....") may target aiplatform.
+      if (trimmedKey.startsWith('AQ.') &&
+          (response.statusCode == 400 ||
+              response.statusCode == 401 ||
+              response.statusCode == 403 ||
+              response.statusCode == 404)) {
+        final vertexUri = Uri.https(
+          'aiplatform.googleapis.com',
+          '/v1/publishers/google/models/$model:generateContent',
+          {'key': trimmedKey},
+        );
+        response = await _client
+            .post(
+              vertexUri,
+              headers: const {'Content-Type': 'application/json'},
+              body: payload,
+            )
+            .timeout(const Duration(seconds: 30));
+      }
     } on TimeoutException {
       throw const GeminiServiceException(
         'Gemini request timed out. Please check your internet connection.',

@@ -1,10 +1,10 @@
-import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
 import '../models/karobar_models.dart';
 import '../services/dm_automator_controller.dart';
 import '../services/dm_order_parser.dart';
+import '../services/invoice_pdf_service.dart';
 import '../services/karobar_store.dart';
 import '../theme/karobar_theme.dart';
 import '../widgets/karobar_widgets.dart';
@@ -301,27 +301,6 @@ class _AutomatorTab extends StatelessWidget {
                       ),
                       const SizedBox(height: 14),
 
-                      Wrap(
-                        spacing: 8,
-                        runSpacing: 6,
-                        children: OrderChannel.values.map((channel) {
-                          final selected = ctrl.selectedChannel == channel;
-                          return ChoiceChip(
-                            label: Text(channel.label),
-                            selected: selected,
-                            selectedColor: KarobarColors.accentPrimary,
-                            labelStyle: TextStyle(
-                              color: selected
-                                  ? KarobarColors.textPrimary
-                                  : KarobarColors.textSecondary,
-                              fontWeight: FontWeight.w600,
-                            ),
-                            onSelected: (_) => ctrl.setChannel(channel),
-                          );
-                        }).toList(),
-                      ),
-                      const SizedBox(height: 12),
-
                       const Text(
                         'Quick Demo Messages (tap to test):',
                         style: TextStyle(
@@ -376,43 +355,19 @@ class _AutomatorTab extends StatelessWidget {
                       ),
                       const SizedBox(height: 12),
 
-                      Row(
-                        children: [
-                          OutlinedButton.icon(
-                            style: OutlinedButton.styleFrom(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 14,
-                                vertical: 12,
-                              ),
-                            ),
-                            onPressed: () => _pasteFromClipboard(context, ctrl),
-                            icon: const Icon(
-                              Icons.content_paste_rounded,
-                              size: 18,
-                              color: KarobarColors.accentSecondary,
-                            ),
-                            label: const Text('Paste'),
-                          ),
-                          const SizedBox(width: 10),
-                          Expanded(
-                            child: FilledButton.icon(
-                              style: FilledButton.styleFrom(
-                                padding: const EdgeInsets.symmetric(
-                                  vertical: 12,
-                                ),
-                              ),
-                              onPressed: () => _scanOrder(context, ctrl),
-                              icon: const Icon(
-                                Icons.document_scanner_rounded,
-                                color: KarobarColors.accentSecondaryLight,
-                              ),
-                              label: const Text(
-                                'Scan Order',
-                                style: TextStyle(fontWeight: FontWeight.bold),
-                              ),
-                            ),
-                          ),
-                        ],
+                      FilledButton.icon(
+                        style: FilledButton.styleFrom(
+                          padding: const EdgeInsets.symmetric(vertical: 12),
+                        ),
+                        onPressed: () => _scanOrder(context, ctrl),
+                        icon: const Icon(
+                          Icons.document_scanner_rounded,
+                          color: KarobarColors.accentSecondaryLight,
+                        ),
+                        label: const Text(
+                          'Scan Order',
+                          style: TextStyle(fontWeight: FontWeight.bold),
+                        ),
                       ),
                     ],
                   ),
@@ -422,6 +377,61 @@ class _AutomatorTab extends StatelessWidget {
           ),
 
           const SizedBox(height: 14),
+
+          Selector<KarobarStore, int>(
+            selector: (_, store) => store.unpostedLedgerCount,
+            builder: (context, pendingCount, _) {
+              if (pendingCount == 0) return const SizedBox.shrink();
+              return Container(
+                margin: const EdgeInsets.only(bottom: 12),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 14,
+                  vertical: 10,
+                ),
+                decoration: BoxDecoration(
+                  color: KarobarColors.accentSecondary.withValues(alpha: 0.14),
+                  borderRadius: BorderRadius.circular(14),
+                  border: Border.all(
+                    color: KarobarColors.accentSecondary.withValues(
+                      alpha: 0.45,
+                    ),
+                  ),
+                ),
+                child: Row(
+                  children: [
+                    const Icon(
+                      Icons.sync_problem_rounded,
+                      size: 18,
+                      color: KarobarColors.accentSecondaryLight,
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        '$pendingCount invoice(s) not yet posted to Ledger',
+                        style: const TextStyle(
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w600,
+                          color: KarobarColors.textPrimary,
+                        ),
+                      ),
+                    ),
+                    TextButton(
+                      onPressed: () {
+                        final synced = context
+                            .read<KarobarStore>()
+                            .syncAllPendingToLedger();
+                        showKarobarSnack(
+                          context,
+                          '$synced invoice(s) posted to Ledger!',
+                        );
+                      },
+                      child: const Text('Update Ledger'),
+                    ),
+                  ],
+                ),
+              );
+            },
+          ),
 
           Consumer<DmAutomatorController>(
             builder: (context, ctrl, _) {
@@ -450,24 +460,6 @@ class _AutomatorTab extends StatelessWidget {
           ),
         ],
       ),
-    );
-  }
-
-  Future<void> _pasteFromClipboard(
-    BuildContext context,
-    DmAutomatorController ctrl,
-  ) async {
-    final data = await Clipboard.getData(Clipboard.kTextPlain);
-    final text = data?.text?.trim() ?? '';
-    if (!context.mounted) return;
-    if (text.isEmpty) {
-      showKarobarSnack(context, 'Clipboard is empty.');
-      return;
-    }
-    ctrl.setRawMessageAndParse(text);
-    showKarobarSnack(
-      context,
-      '${ctrl.draftItems.length} item(s) scanned from clipboard!',
     );
   }
 
@@ -981,18 +973,81 @@ class _DraftEditorCard extends StatelessWidget {
               ),
               const SizedBox(height: 14),
 
-              FilledButton.icon(
-                style: FilledButton.styleFrom(
-                  padding: const EdgeInsets.symmetric(vertical: 14),
+              Row(
+                children: [
+                  Expanded(
+                    child: FilledButton.icon(
+                      style: FilledButton.styleFrom(
+                        padding: const EdgeInsets.symmetric(vertical: 13),
+                      ),
+                      onPressed: () => _generateInvoice(context, ctrl),
+                      icon: const Icon(
+                        Icons.receipt_long_rounded,
+                        size: 18,
+                        color: KarobarColors.accentSecondaryLight,
+                      ),
+                      label: const FittedBox(
+                        fit: BoxFit.scaleDown,
+                        child: Text(
+                          'Generate Invoice',
+                          style: TextStyle(
+                            fontSize: 13.5,
+                            fontWeight: FontWeight.bold,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: OutlinedButton.icon(
+                      style: OutlinedButton.styleFrom(
+                        side: const BorderSide(
+                          color: KarobarColors.accentSecondary,
+                        ),
+                        padding: const EdgeInsets.symmetric(vertical: 13),
+                      ),
+                      onPressed: () => _updateLedger(context, ctrl),
+                      icon: const Icon(
+                        Icons.account_balance_wallet_outlined,
+                        size: 18,
+                        color: KarobarColors.accentSecondaryLight,
+                      ),
+                      label: const FittedBox(
+                        fit: BoxFit.scaleDown,
+                        child: Text(
+                          'Update Ledger',
+                          style: TextStyle(
+                            fontSize: 13.5,
+                            fontWeight: FontWeight.bold,
+                            color: KarobarColors.accentSecondaryLight,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 10),
+              OutlinedButton.icon(
+                style: OutlinedButton.styleFrom(
+                  backgroundColor: KarobarColors.bgCanvas,
+                  side: const BorderSide(color: KarobarColors.accentPrimary),
+                  padding: const EdgeInsets.symmetric(vertical: 12),
                 ),
-                onPressed: () => _generateInvoice(context, ctrl),
+                onPressed: () => _generatePdfInvoice(context, ctrl),
                 icon: const Icon(
-                  Icons.receipt_long_rounded,
+                  Icons.picture_as_pdf_rounded,
+                  size: 19,
                   color: KarobarColors.accentSecondaryLight,
                 ),
                 label: const Text(
-                  'Generate Invoice & Update Ledger',
-                  style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold),
+                  'Generate PDF Invoice',
+                  style: TextStyle(
+                    fontSize: 14,
+                    fontWeight: FontWeight.bold,
+                    color: KarobarColors.textPrimary,
+                  ),
                 ),
               ),
             ],
@@ -1012,16 +1067,69 @@ class _DraftEditorCard extends StatelessWidget {
     }
 
     final store = context.read<KarobarStore>();
-    final invoice = store.createInvoiceFromParsedOrder(ctrl.buildParsedOrder());
+    final invoice = store.createInvoiceFromParsedOrder(
+      ctrl.buildParsedOrder(),
+      updateLedger: false,
+    );
     ctrl.resetDraft();
 
     showKarobarSnack(
       context,
-      'Invoice ${invoice.invoiceNumber} created and ledger updated!',
+      'Invoice ${invoice.invoiceNumber} generated! Tap Update Ledger to post it.',
     );
 
     if (!context.mounted) return;
     await showInvoiceReceiptDialog(context, invoice: invoice);
+  }
+
+  void _updateLedger(BuildContext context, DmAutomatorController ctrl) {
+    final store = context.read<KarobarStore>();
+    if (ctrl.draftItems.isEmpty) {
+      final synced = store.syncAllPendingToLedger();
+      if (synced > 0) {
+        showKarobarSnack(
+          context,
+          '$synced pending invoice(s) posted to Ledger!',
+        );
+      } else {
+        showKarobarSnack(context, 'Add at least one item to update Ledger.');
+      }
+      return;
+    }
+
+    final invoice = store.createInvoiceFromParsedOrder(
+      ctrl.buildParsedOrder(),
+      updateLedger: true,
+    );
+    ctrl.resetDraft();
+
+    showKarobarSnack(
+      context,
+      'Ledger updated for ${invoice.customerName} (${invoice.invoiceNumber})!',
+    );
+  }
+
+  Future<void> _generatePdfInvoice(
+    BuildContext context,
+    DmAutomatorController ctrl,
+  ) async {
+    if (ctrl.draftItems.isEmpty) {
+      showKarobarSnack(context, 'Add at least one item to generate a PDF.');
+      return;
+    }
+
+    final store = context.read<KarobarStore>();
+    final invoice = store.createInvoiceFromParsedOrder(
+      ctrl.buildParsedOrder(),
+      updateLedger: false,
+    );
+    ctrl.resetDraft();
+
+    showKarobarSnack(
+      context,
+      'PDF ready for ${invoice.invoiceNumber}!',
+    );
+    await InvoicePdfService.previewOrPrintInvoice(invoice);
   }
 }
 
@@ -1116,83 +1224,168 @@ class _InvoicesTab extends StatelessWidget {
                             onTap: () =>
                                 showInvoiceReceiptDialog(context, invoice: inv),
                             child: Padding(
-                              padding: const EdgeInsets.all(14),
-                              child: Row(
+                              padding: const EdgeInsets.fromLTRB(
+                                14,
+                                14,
+                                14,
+                                10,
+                              ),
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.stretch,
                                 children: [
-                                  Container(
-                                    width: 44,
-                                    height: 44,
-                                    decoration: BoxDecoration(
-                                      color: KarobarColors.accentPrimary
-                                          .withValues(alpha: 0.16),
-                                      borderRadius: BorderRadius.circular(12),
-                                    ),
-                                    child: const Icon(
-                                      Icons.receipt_rounded,
-                                      color: KarobarColors.accentSecondaryLight,
-                                    ),
-                                  ),
-                                  const SizedBox(width: 12),
-                                  Expanded(
-                                    child: Column(
-                                      crossAxisAlignment:
-                                          CrossAxisAlignment.start,
-                                      children: [
-                                        RtlAwareText(
-                                          inv.customerName,
-                                          style: const TextStyle(
-                                            fontWeight: FontWeight.bold,
-                                            fontSize: 15,
-                                            color: KarobarColors.textPrimary,
-                                          ),
-                                        ),
-                                        const SizedBox(height: 2),
-                                        Text(
-                                          '${inv.invoiceNumber} • ${inv.channel.label} • ${inv.items.length} items',
-                                          style: const TextStyle(
-                                            fontSize: 12,
-                                            color: KarobarColors.textSecondary,
-                                          ),
-                                        ),
-                                      ],
-                                    ),
-                                  ),
-                                  Column(
-                                    crossAxisAlignment: CrossAxisAlignment.end,
+                                  Row(
                                     children: [
-                                      Text(
-                                        DmOrderParser.formatPkr(inv.grandTotal),
-                                        style: const TextStyle(
-                                          fontWeight: FontWeight.bold,
-                                          fontSize: 15,
-                                          color:
-                                              KarobarColors.accentSecondaryLight,
+                                      Container(
+                                        width: 44,
+                                        height: 44,
+                                        decoration: BoxDecoration(
+                                          color: KarobarColors.accentPrimary
+                                              .withValues(alpha: 0.16),
+                                          borderRadius: BorderRadius.circular(
+                                            12,
+                                          ),
+                                        ),
+                                        child: const Icon(
+                                          Icons.receipt_rounded,
+                                          color: KarobarColors
+                                              .accentSecondaryLight,
                                         ),
                                       ),
-                                      const SizedBox(height: 4),
-                                      Container(
-                                        padding: const EdgeInsets.symmetric(
-                                          horizontal: 8,
-                                          vertical: 2,
+                                      const SizedBox(width: 12),
+                                      Expanded(
+                                        child: Column(
+                                          crossAxisAlignment:
+                                              CrossAxisAlignment.start,
+                                          children: [
+                                            RtlAwareText(
+                                              inv.customerName,
+                                              style: const TextStyle(
+                                                fontWeight: FontWeight.bold,
+                                                fontSize: 15,
+                                                color:
+                                                    KarobarColors.textPrimary,
+                                              ),
+                                            ),
+                                            const SizedBox(height: 2),
+                                            Text(
+                                              '${inv.invoiceNumber} • ${inv.channel.label} • ${inv.items.length} ${inv.items.length == 1 ? 'item' : 'items'}${inv.ledgerUpdated ? '' : ' • Ledger Pending'}',
+                                              style: TextStyle(
+                                                fontSize: 12,
+                                                color: inv.ledgerUpdated
+                                                    ? KarobarColors
+                                                          .textSecondary
+                                                    : KarobarColors
+                                                          .accentSecondaryLight,
+                                              ),
+                                            ),
+                                          ],
                                         ),
-                                        decoration: BoxDecoration(
-                                          color: statusColor.withValues(
-                                            alpha: 0.16,
+                                      ),
+                                      Column(
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.end,
+                                        children: [
+                                          Text(
+                                            DmOrderParser.formatPkr(
+                                              inv.grandTotal,
+                                            ),
+                                            style: const TextStyle(
+                                              fontWeight: FontWeight.bold,
+                                              fontSize: 15,
+                                              color: KarobarColors
+                                                  .accentSecondaryLight,
+                                            ),
                                           ),
-                                          borderRadius: BorderRadius.circular(
-                                            10,
+                                          const SizedBox(height: 4),
+                                          Container(
+                                            padding: const EdgeInsets.symmetric(
+                                              horizontal: 8,
+                                              vertical: 2,
+                                            ),
+                                            decoration: BoxDecoration(
+                                              color: statusColor.withValues(
+                                                alpha: 0.16,
+                                              ),
+                                              borderRadius:
+                                                  BorderRadius.circular(10),
+                                            ),
+                                            child: Text(
+                                              inv.balanceDue > 0
+                                                  ? '${inv.status.label} (${DmOrderParser.formatPkr(inv.balanceDue)})'
+                                                  : inv.status.label,
+                                              style: TextStyle(
+                                                fontSize: 11,
+                                                fontWeight: FontWeight.w600,
+                                                color: statusColor,
+                                              ),
+                                            ),
                                           ),
-                                        ),
+                                        ],
+                                      ),
+                                    ],
+                                  ),
+                                  const Divider(height: 18),
+                                  Row(
+                                    children: [
+                                      Expanded(
                                         child: Text(
-                                          inv.balanceDue > 0
-                                              ? '${inv.status.label} (${DmOrderParser.formatPkr(inv.balanceDue)})'
-                                              : inv.status.label,
+                                          inv.ledgerUpdated
+                                              ? 'Synced to Ledger'
+                                              : 'Ledger Pending',
                                           style: TextStyle(
-                                            fontSize: 11,
+                                            fontSize: 11.5,
                                             fontWeight: FontWeight.w600,
-                                            color: statusColor,
+                                            color: inv.ledgerUpdated
+                                                ? KarobarColors.success
+                                                : KarobarColors
+                                                      .accentSecondaryLight,
                                           ),
                                         ),
+                                      ),
+                                      TextButton.icon(
+                                        style: TextButton.styleFrom(
+                                          foregroundColor: KarobarColors
+                                              .accentSecondaryLight,
+                                          padding: const EdgeInsets.symmetric(
+                                            horizontal: 10,
+                                            vertical: 4,
+                                          ),
+                                          minimumSize: Size.zero,
+                                          tapTargetSize:
+                                              MaterialTapTargetSize.shrinkWrap,
+                                        ),
+                                        onPressed: () => showEditInvoiceDialog(
+                                          context,
+                                          invoice: inv,
+                                        ),
+                                        icon: const Icon(
+                                          Icons.edit_outlined,
+                                          size: 16,
+                                        ),
+                                        label: const Text('Edit'),
+                                      ),
+                                      const SizedBox(width: 6),
+                                      TextButton.icon(
+                                        style: TextButton.styleFrom(
+                                          foregroundColor: KarobarColors.danger,
+                                          padding: const EdgeInsets.symmetric(
+                                            horizontal: 10,
+                                            vertical: 4,
+                                          ),
+                                          minimumSize: Size.zero,
+                                          tapTargetSize:
+                                              MaterialTapTargetSize.shrinkWrap,
+                                        ),
+                                        onPressed: () =>
+                                            confirmAndDeleteInvoice(
+                                              context,
+                                              invoice: inv,
+                                            ),
+                                        icon: const Icon(
+                                          Icons.delete_outline_rounded,
+                                          size: 16,
+                                        ),
+                                        label: const Text('Delete'),
                                       ),
                                     ],
                                   ),
@@ -1389,90 +1582,7 @@ Future<void> _showAddItemDialog(
   BuildContext context,
   DmAutomatorController ctrl,
 ) async {
-  final nameCtrl = TextEditingController();
-  final qtyCtrl = TextEditingController(text: '1');
-  final unitCtrl = TextEditingController(text: 'pcs');
-  final priceCtrl = TextEditingController();
-
-  final created = await showDialog<OrderItem>(
-    context: context,
-    builder: (ctx) => AlertDialog(
-      title: const Text('Add Line Item'),
-      content: SingleChildScrollView(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            TextField(
-              controller: nameCtrl,
-              decoration: const InputDecoration(labelText: 'Item Name'),
-            ),
-            const SizedBox(height: 10),
-            Row(
-              children: [
-                Expanded(
-                  child: TextField(
-                    controller: qtyCtrl,
-                    keyboardType: const TextInputType.numberWithOptions(
-                      decimal: true,
-                    ),
-                    decoration: const InputDecoration(labelText: 'Qty'),
-                  ),
-                ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: TextField(
-                    controller: unitCtrl,
-                    decoration: const InputDecoration(
-                      labelText: 'Unit (kg/pcs)',
-                    ),
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 10),
-            TextField(
-              controller: priceCtrl,
-              keyboardType: const TextInputType.numberWithOptions(
-                decimal: true,
-              ),
-              decoration: const InputDecoration(labelText: 'Unit Price (Rs)'),
-            ),
-          ],
-        ),
-      ),
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.of(ctx).pop(),
-          child: const Text('Cancel'),
-        ),
-        FilledButton(
-          onPressed: () {
-            final name = nameCtrl.text.trim();
-            final qty = double.tryParse(qtyCtrl.text.trim()) ?? 1;
-            final price = double.tryParse(priceCtrl.text.trim()) ?? 0;
-            if (name.isEmpty || price <= 0) return;
-            Navigator.of(ctx).pop(
-              OrderItem(
-                name: name,
-                quantity: qty <= 0 ? 1 : qty,
-                unit: unitCtrl.text.trim().isEmpty
-                    ? 'pcs'
-                    : unitCtrl.text.trim(),
-                unitPrice: price,
-              ),
-            );
-          },
-          child: const Text('Add'),
-        ),
-      ],
-    ),
-  );
-
-  nameCtrl.dispose();
-  qtyCtrl.dispose();
-  unitCtrl.dispose();
-  priceCtrl.dispose();
-
+  final created = await showAddOrderItemDialog(context);
   if (created != null) {
     ctrl.addItem(created);
   }

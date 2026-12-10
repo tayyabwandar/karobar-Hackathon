@@ -25,8 +25,8 @@ class KarobarStore extends ChangeNotifier {
   List<PriceHikeAlert>? _cachedHikeAlerts;
   List<CustomerCreditProfile>? _cachedCreditProfiles;
   List<ReorderSuggestion>? _cachedReorderSuggestions;
-  int _nextInvoiceSeq = 1003;
-  int _nextLedgerSeq = 7;
+  int _nextInvoiceSeq = 1001;
+  int _nextLedgerSeq = 1;
   int _nextSupplierBillSeq = 2003;
   int _nextReminderSeq = 1;
 
@@ -235,9 +235,18 @@ class KarobarStore extends ChangeNotifier {
   double get totalReceivable =>
       _invoices.fold(0, (sum, inv) => sum + inv.balanceDue);
 
-  /// Generates an [InvoiceRecord] from [parsedOrder] and automatically posts
-  /// the corresponding debit and optional credit ledger entries.
-  InvoiceRecord createInvoiceFromParsedOrder(ParsedOrder parsedOrder) {
+  List<InvoiceRecord> get unpostedLedgerInvoices =>
+      _invoices.where((inv) => !inv.ledgerUpdated).toList();
+
+  int get unpostedLedgerCount =>
+      _invoices.where((inv) => !inv.ledgerUpdated).length;
+
+  /// Generates an [InvoiceRecord] from [parsedOrder]. When [updateLedger] is
+  /// true, automatically posts corresponding debit and credit ledger entries.
+  InvoiceRecord createInvoiceFromParsedOrder(
+    ParsedOrder parsedOrder, {
+    bool updateLedger = true,
+  }) {
     final invoiceNumber = 'KBR-${_nextInvoiceSeq++}';
     final now = DateTime.now();
 
@@ -254,11 +263,169 @@ class KarobarStore extends ChangeNotifier {
       discount: parsedOrder.discount,
       deliveryFee: parsedOrder.deliveryFee,
       paidAmount: parsedOrder.paidAmount.clamp(0, parsedOrder.grandTotal),
+      ledgerUpdated: updateLedger,
     );
 
     _invoices.insert(0, invoice);
 
-    // 1. Automatic debit (receivable) entry for the invoice total.
+    if (updateLedger) {
+      _appendLedgerEntriesForInvoice(invoice);
+    }
+
+    // Deduct sold quantities from tracked wholesale stock if present.
+    for (final sold in invoice.items) {
+      _applyStockDelta(sold.name, -sold.quantity);
+    }
+
+    _cachedLedgers = null;
+    _cachedCreditProfiles = null;
+    _cachedReorderSuggestions = null;
+    notifyListeners();
+    return invoice;
+  }
+
+  /// Updates an existing invoice, synchronizes any linked ledger entries, and
+  /// adjusts tracked stock quantities for changed items.
+  bool updateInvoice(InvoiceRecord updated) {
+    final idx = _invoices.indexWhere(
+      (i) => i.invoiceNumber == updated.invoiceNumber,
+    );
+    if (idx == -1) return false;
+
+    final previous = _invoices[idx];
+    final safeName = updated.customerName.trim().isEmpty
+        ? 'Walk-in Customer'
+        : updated.customerName.trim();
+    final normalizedPaid = updated.paidAmount
+        .clamp(0.0, updated.grandTotal)
+        .toDouble();
+    final next = updated.copyWith(
+      customerName: safeName,
+      customerPhone: updated.customerPhone.trim(),
+      items: List.unmodifiable(updated.items),
+      discount: updated.discount < 0 ? 0 : updated.discount,
+      deliveryFee: updated.deliveryFee < 0 ? 0 : updated.deliveryFee,
+      paidAmount: normalizedPaid,
+    );
+
+    _invoices[idx] = next;
+    _adjustStockForItemDiff(previous.items, next.items);
+
+    _ledgerEntries.removeWhere(
+      (entry) => entry.invoiceNumber == next.invoiceNumber,
+    );
+    if (next.ledgerUpdated) {
+      _appendLedgerEntriesForInvoice(next, entryDate: next.createdAt);
+    }
+
+    _cachedLedgers = null;
+    _cachedCreditProfiles = null;
+    _cachedReorderSuggestions = null;
+    notifyListeners();
+    return true;
+  }
+
+  /// Deletes an invoice by [invoiceNumber], removes its linked ledger entries,
+  /// and restores sold quantities back to tracked stock.
+  bool deleteInvoice(String invoiceNumber) {
+    final idx = _invoices.indexWhere((i) => i.invoiceNumber == invoiceNumber);
+    if (idx == -1) return false;
+
+    final removed = _invoices.removeAt(idx);
+    _ledgerEntries.removeWhere(
+      (entry) => entry.invoiceNumber == invoiceNumber,
+    );
+    for (final item in removed.items) {
+      _applyStockDelta(item.name, item.quantity);
+    }
+
+    _cachedLedgers = null;
+    _cachedCreditProfiles = null;
+    _cachedReorderSuggestions = null;
+    notifyListeners();
+    return true;
+  }
+
+  void _applyStockDelta(String itemName, double delta) {
+    if (delta == 0) return;
+    final key = SupplierBillDetector.normalizeItemKey(itemName);
+    final idx = _stockItems.indexWhere(
+      (s) => SupplierBillDetector.normalizeItemKey(s.name) == key,
+    );
+    if (idx == -1) return;
+    final cur = _stockItems[idx];
+    final nextQty = (cur.currentStock + delta).clamp(0.0, 99999.0);
+    _stockItems[idx] = cur.copyWith(currentStock: nextQty);
+  }
+
+  void _adjustStockForItemDiff(
+    List<OrderItem> oldItems,
+    List<OrderItem> newItems,
+  ) {
+    final oldQtyByKey = <String, double>{};
+    final nameByKey = <String, String>{};
+    for (final item in oldItems) {
+      final key = SupplierBillDetector.normalizeItemKey(item.name);
+      oldQtyByKey[key] = (oldQtyByKey[key] ?? 0) + item.quantity;
+      nameByKey.putIfAbsent(key, () => item.name);
+    }
+
+    final newQtyByKey = <String, double>{};
+    for (final item in newItems) {
+      final key = SupplierBillDetector.normalizeItemKey(item.name);
+      newQtyByKey[key] = (newQtyByKey[key] ?? 0) + item.quantity;
+      nameByKey.putIfAbsent(key, () => item.name);
+    }
+
+    final allKeys = {...oldQtyByKey.keys, ...newQtyByKey.keys};
+    for (final key in allKeys) {
+      final delta = (oldQtyByKey[key] ?? 0) - (newQtyByKey[key] ?? 0);
+      final name = nameByKey[key];
+      if (name != null) {
+        _applyStockDelta(name, delta);
+      }
+    }
+  }
+
+  /// Posts ledger entries for an existing invoice that was generated without
+  /// updating the ledger.
+  bool syncInvoiceToLedger(String invoiceNumber) {
+    final idx = _invoices.indexWhere((i) => i.invoiceNumber == invoiceNumber);
+    if (idx == -1) return false;
+    final inv = _invoices[idx];
+    if (inv.ledgerUpdated) return false;
+
+    _appendLedgerEntriesForInvoice(inv);
+    _invoices[idx] = inv.copyWith(ledgerUpdated: true);
+    _cachedLedgers = null;
+    _cachedCreditProfiles = null;
+    notifyListeners();
+    return true;
+  }
+
+  /// Posts all unposted invoices to the customer ledger and returns the count.
+  int syncAllPendingToLedger() {
+    int count = 0;
+    for (int i = 0; i < _invoices.length; i++) {
+      final inv = _invoices[i];
+      if (inv.ledgerUpdated) continue;
+      _appendLedgerEntriesForInvoice(inv);
+      _invoices[i] = inv.copyWith(ledgerUpdated: true);
+      count++;
+    }
+    if (count > 0) {
+      _cachedLedgers = null;
+      _cachedCreditProfiles = null;
+      notifyListeners();
+    }
+    return count;
+  }
+
+  void _appendLedgerEntriesForInvoice(
+    InvoiceRecord invoice, {
+    DateTime? entryDate,
+  }) {
+    final timestamp = entryDate ?? DateTime.now();
     _ledgerEntries.insert(
       0,
       LedgerEntry(
@@ -266,7 +433,7 @@ class KarobarStore extends ChangeNotifier {
         customerName: invoice.customerName,
         customerPhone: invoice.customerPhone,
         invoiceNumber: invoice.invoiceNumber,
-        date: now,
+        date: timestamp,
         type: LedgerEntryType.debit,
         amount: invoice.grandTotal,
         note:
@@ -274,7 +441,6 @@ class KarobarStore extends ChangeNotifier {
       ),
     );
 
-    // 2. Automatic credit (received) entry if advance/payment was included.
     if (invoice.paidAmount > 0) {
       _ledgerEntries.insert(
         0,
@@ -283,32 +449,45 @@ class KarobarStore extends ChangeNotifier {
           customerName: invoice.customerName,
           customerPhone: invoice.customerPhone,
           invoiceNumber: invoice.invoiceNumber,
-          date: now,
+          date: timestamp,
           type: LedgerEntryType.credit,
           amount: invoice.paidAmount,
           note: 'Payment received with ${invoice.invoiceNumber}',
         ),
       );
     }
+  }
 
-    // Deduct sold quantities from tracked wholesale stock if present.
-    for (final sold in invoice.items) {
-      final soldKey = SupplierBillDetector.normalizeItemKey(sold.name);
-      final idx = _stockItems.indexWhere(
-        (s) => SupplierBillDetector.normalizeItemKey(s.name) == soldKey,
-      );
-      if (idx != -1) {
-        final cur = _stockItems[idx];
-        final nextQty = (cur.currentStock - sold.quantity).clamp(0.0, 99999.0);
-        _stockItems[idx] = cur.copyWith(currentStock: nextQty);
-      }
-    }
+  /// Adds a manual lending / Udhaar entry directly into the customer ledger.
+  LedgerEntry addManualLedgerEntry({
+    required String customerName,
+    required double amount,
+    required DateTime lendingDate,
+    DateTime? returnDate,
+    String shopOrCompanyName = '',
+    String customerPhone = '',
+    String? proofImagePath,
+    String note = 'Manual Udhaar / Lending Entry',
+  }) {
+    final trimmedName = customerName.trim();
+    final entry = LedgerEntry(
+      id: 'LED-${_nextLedgerSeq++}',
+      customerName: trimmedName,
+      customerPhone: customerPhone.trim(),
+      shopOrCompanyName: shopOrCompanyName.trim(),
+      date: lendingDate,
+      returnDate: returnDate,
+      proofImagePath: proofImagePath,
+      type: LedgerEntryType.debit,
+      amount: amount,
+      note: note.trim().isEmpty ? 'Manual Udhaar / Lending Entry' : note.trim(),
+    );
 
+    _ledgerEntries.insert(0, entry);
     _cachedLedgers = null;
     _cachedCreditProfiles = null;
-    _cachedReorderSuggestions = null;
     notifyListeners();
-    return invoice;
+    return entry;
   }
 
   /// Updates an existing invoice's editable fields and synchronizes its ledger entries.
@@ -551,12 +730,22 @@ class KarobarStore extends ChangeNotifier {
       double billed = 0;
       double paid = 0;
       String phone = '';
+      String shopName = '';
+      DateTime? nextReturnDate;
       for (final entry in group.value) {
         if (phone.isEmpty && entry.customerPhone.isNotEmpty) {
           phone = entry.customerPhone;
         }
+        if (shopName.isEmpty && entry.shopOrCompanyName.isNotEmpty) {
+          shopName = entry.shopOrCompanyName;
+        }
         if (entry.type == LedgerEntryType.debit) {
           billed += entry.amount;
+          final rDate = entry.returnDate;
+          if (rDate != null &&
+              (nextReturnDate == null || rDate.isBefore(nextReturnDate))) {
+            nextReturnDate = rDate;
+          }
         } else {
           paid += entry.amount;
         }
@@ -564,6 +753,8 @@ class KarobarStore extends ChangeNotifier {
       return CustomerLedgerSummary(
         customerName: group.key,
         customerPhone: phone,
+        shopOrCompanyName: shopName,
+        nextReturnDate: nextReturnDate,
         totalBilled: billed,
         totalPaid: paid,
         entries: List.unmodifiable(group.value),
@@ -577,123 +768,6 @@ class KarobarStore extends ChangeNotifier {
 
   void _seedInitialData() {
     final now = DateTime.now();
-    final inv0 = InvoiceRecord(
-      invoiceNumber: 'KBR-998',
-      createdAt: now.subtract(const Duration(days: 18)),
-      customerName: 'Bilal Kiryana Mart',
-      customerPhone: '0333-9120455',
-      channel: OrderChannel.whatsapp,
-      items: const [
-        OrderItem(name: 'Flour Bag 20kg', quantity: 5, unitPrice: 1650, unit: 'bag'),
-        OrderItem(name: 'Sugar 50kg', quantity: 2, unitPrice: 7200, unit: 'bag'),
-      ],
-      paidAmount: 8000,
-      rawMessage: 'Bilal Kiryana: 5 bag Flour @ 1650, 2 bag Sugar @ 7200',
-    );
-
-    final inv1 = InvoiceRecord(
-      invoiceNumber: 'KBR-1001',
-      createdAt: now.subtract(const Duration(days: 8)),
-      customerName: 'Zahid Electronics',
-      customerPhone: '0301-7745120',
-      channel: OrderChannel.whatsapp,
-      items: const [
-        OrderItem(name: 'LED Bulb 12W', quantity: 20, unitPrice: 280),
-        OrderItem(name: 'Extension Board', quantity: 5, unitPrice: 650),
-      ],
-      deliveryFee: 200,
-      paidAmount: 3000,
-      rawMessage: 'Zahid Electronics: 20 LED Bulb @ 280, 5 Extension Board @ 650',
-    );
-
-    final inv2 = InvoiceRecord(
-      invoiceNumber: 'KBR-1002',
-      createdAt: now.subtract(const Duration(hours: 2)),
-      customerName: 'Maryam Collection',
-      customerPhone: '0345-2219087',
-      channel: OrderChannel.instagram,
-      items: const [
-        OrderItem(
-          name: 'Linen 3-Piece Suit',
-          quantity: 3,
-          unitPrice: 3600,
-          unit: 'suit',
-        ),
-      ],
-      discount: 300,
-      deliveryFee: 250,
-      paidAmount: 10750,
-      rawMessage: 'Maryam Collection: 3x Linen Suit @ 3600, DC 250, Disc 300',
-    );
-
-    _invoices.addAll([inv2, inv1, inv0]);
-
-    _creditLimits['Bilal Kiryana Mart'] = 12000;
-    _creditLimits['Zahid Electronics'] = 10000;
-    _creditLimits['Maryam Collection'] = 15000;
-
-    _ledgerEntries.addAll([
-      LedgerEntry(
-        id: 'LED-6',
-        customerName: inv2.customerName,
-        customerPhone: inv2.customerPhone,
-        invoiceNumber: inv2.invoiceNumber,
-        date: inv2.createdAt,
-        type: LedgerEntryType.credit,
-        amount: inv2.paidAmount,
-        note: 'Full payment for ${inv2.invoiceNumber}',
-      ),
-      LedgerEntry(
-        id: 'LED-5',
-        customerName: inv2.customerName,
-        customerPhone: inv2.customerPhone,
-        invoiceNumber: inv2.invoiceNumber,
-        date: inv2.createdAt,
-        type: LedgerEntryType.debit,
-        amount: inv2.grandTotal,
-        note: 'Instagram Order Invoice',
-      ),
-      LedgerEntry(
-        id: 'LED-4',
-        customerName: inv1.customerName,
-        customerPhone: inv1.customerPhone,
-        invoiceNumber: inv1.invoiceNumber,
-        date: inv1.createdAt,
-        type: LedgerEntryType.credit,
-        amount: inv1.paidAmount,
-        note: 'Advance received',
-      ),
-      LedgerEntry(
-        id: 'LED-3',
-        customerName: inv1.customerName,
-        customerPhone: inv1.customerPhone,
-        invoiceNumber: inv1.invoiceNumber,
-        date: inv1.createdAt,
-        type: LedgerEntryType.debit,
-        amount: inv1.grandTotal,
-        note: 'WhatsApp Order Invoice',
-      ),
-      LedgerEntry(
-        id: 'LED-2',
-        customerName: inv0.customerName,
-        customerPhone: inv0.customerPhone,
-        invoiceNumber: inv0.invoiceNumber,
-        date: inv0.createdAt,
-        type: LedgerEntryType.credit,
-        amount: inv0.paidAmount,
-        note: 'Partial payment for ${inv0.invoiceNumber}',
-      ),
-      LedgerEntry(
-        id: 'LED-1',
-        customerName: inv0.customerName,
-        customerPhone: inv0.customerPhone,
-        invoiceNumber: inv0.invoiceNumber,
-        date: inv0.createdAt,
-        type: LedgerEntryType.debit,
-        amount: inv0.grandTotal,
-        note: 'WhatsApp Order Invoice',
-      ),
-    ]);
 
     final sup1 = SupplierBillRecord(
       billNumber: 'SUP-2001',

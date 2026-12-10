@@ -35,11 +35,6 @@ class _KarobarAiChatScreenState extends State<KarobarAiChatScreen> {
     final chatCtrl = context.read<AiChatController>();
     final store = context.read<KarobarStore>();
 
-    if (!chatCtrl.hasApiKey) {
-      final configured = await _showApiKeyDialog();
-      if (!configured || !mounted) return;
-    }
-
     if (preset == null) {
       _inputController.clear();
     }
@@ -59,13 +54,12 @@ class _KarobarAiChatScreenState extends State<KarobarAiChatScreen> {
     });
   }
 
-  Future<bool> _showApiKeyDialog() async {
+  Future<void> _showModelSettingsDialog() async {
     final chatCtrl = context.read<AiChatController>();
-    final result = await showDialog<bool>(
+    await showDialog<void>(
       context: context,
-      builder: (_) => _GeminiApiKeyDialog(chatCtrl: chatCtrl),
+      builder: (_) => _ModelSettingsDialog(chatCtrl: chatCtrl),
     );
-    return result == true || chatCtrl.hasApiKey;
   }
 
   @override
@@ -103,14 +97,10 @@ class _KarobarAiChatScreenState extends State<KarobarAiChatScreen> {
                   ],
                 ),
                 Text(
-                  ctrl.hasApiKey
-                      ? 'Gemini (${ctrl.selectedModel}) • Live Context'
-                      : 'Tap key icon to connect Gemini API',
-                  style: TextStyle(
+                  'Gemini (${ctrl.selectedModel}) • Live Context',
+                  style: const TextStyle(
                     fontSize: 11.5,
-                    color: ctrl.hasApiKey
-                        ? KarobarColors.success
-                        : KarobarColors.accentSecondaryLight,
+                    color: KarobarColors.success,
                   ),
                 ),
               ],
@@ -119,10 +109,10 @@ class _KarobarAiChatScreenState extends State<KarobarAiChatScreen> {
         ),
         actions: [
           IconButton(
-            tooltip: 'Gemini API Key',
-            onPressed: _showApiKeyDialog,
+            tooltip: 'AI Model',
+            onPressed: _showModelSettingsDialog,
             icon: const Icon(
-              Icons.key_rounded,
+              Icons.tune_rounded,
               color: KarobarColors.accentSecondaryLight,
             ),
           ),
@@ -138,62 +128,9 @@ class _KarobarAiChatScreenState extends State<KarobarAiChatScreen> {
       ),
       body: Column(
         children: [
-          // API Key CTA Banner or Live Business Snapshot Strip
-          Consumer2<AiChatController, KarobarStore>(
-            builder: (context, ctrl, store, _) {
-              if (!ctrl.hasApiKey) {
-                return Material(
-                  color: KarobarColors.accentSecondary.withValues(alpha: 0.14),
-                  child: InkWell(
-                    onTap: _showApiKeyDialog,
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 16,
-                        vertical: 10,
-                      ),
-                      child: Row(
-                        children: [
-                          const Icon(
-                            Icons.vpn_key_outlined,
-                            size: 18,
-                            color: KarobarColors.accentSecondaryLight,
-                          ),
-                          const SizedBox(width: 10),
-                          const Expanded(
-                            child: Text(
-                              'Connect your Gemini API key to chat with live business data',
-                              style: TextStyle(
-                                fontSize: 12.5,
-                                fontWeight: FontWeight.w600,
-                                color: KarobarColors.textPrimary,
-                              ),
-                            ),
-                          ),
-                          Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 10,
-                              vertical: 4,
-                            ),
-                            decoration: BoxDecoration(
-                              color: KarobarColors.accentPrimary,
-                              borderRadius: BorderRadius.circular(8),
-                            ),
-                            child: const Text(
-                              'Set Key',
-                              style: TextStyle(
-                                fontSize: 11.5,
-                                fontWeight: FontWeight.bold,
-                                color: KarobarColors.textPrimary,
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-                );
-              }
-
+          // Live Business Snapshot Strip
+          Consumer<KarobarStore>(
+            builder: (context, store, _) {
               return Container(
                 width: double.infinity,
                 padding: const EdgeInsets.symmetric(
@@ -473,31 +410,22 @@ class _TypingIndicatorBubble extends StatelessWidget {
   }
 }
 
-class _GeminiApiKeyDialog extends StatefulWidget {
-  const _GeminiApiKeyDialog({required this.chatCtrl});
+class _ModelSettingsDialog extends StatefulWidget {
+  const _ModelSettingsDialog({required this.chatCtrl});
 
   final AiChatController chatCtrl;
 
   @override
-  State<_GeminiApiKeyDialog> createState() => _GeminiApiKeyDialogState();
+  State<_ModelSettingsDialog> createState() => _ModelSettingsDialogState();
 }
 
-class _GeminiApiKeyDialogState extends State<_GeminiApiKeyDialog> {
-  late final TextEditingController _keyCtrl;
+class _ModelSettingsDialogState extends State<_ModelSettingsDialog> {
   late String _selectedModel;
-  bool _obscure = true;
 
   @override
   void initState() {
     super.initState();
-    _keyCtrl = TextEditingController(text: widget.chatCtrl.apiKey);
     _selectedModel = widget.chatCtrl.selectedModel;
-  }
-
-  @override
-  void dispose() {
-    _keyCtrl.dispose();
-    super.dispose();
   }
 
   @override
@@ -506,91 +434,35 @@ class _GeminiApiKeyDialogState extends State<_GeminiApiKeyDialog> {
       title: const Row(
         children: [
           Icon(
-            Icons.key_rounded,
+            Icons.auto_awesome_rounded,
             color: KarobarColors.accentSecondaryLight,
           ),
           SizedBox(width: 8),
-          Expanded(child: Text('Gemini API Settings')),
+          Expanded(child: Text('Karobaar AI Model')),
         ],
       ),
-      content: SingleChildScrollView(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            const Text(
-              'Enter your Google AI Studio Gemini API key (aistudio.google.com). Stored only on your device.',
-              style: TextStyle(
-                fontSize: 12.5,
-                color: KarobarColors.textSecondary,
-              ),
-            ),
-            const SizedBox(height: 12),
-            TextField(
-              controller: _keyCtrl,
-              obscureText: _obscure,
-              style: const TextStyle(color: KarobarColors.textPrimary),
-              decoration: InputDecoration(
-                labelText: 'Gemini API Key',
-                hintText: 'AIza...',
-                suffixIcon: IconButton(
-                  onPressed: () => setState(() => _obscure = !_obscure),
-                  icon: Icon(
-                    _obscure
-                        ? Icons.visibility_outlined
-                        : Icons.visibility_off_outlined,
-                    color: KarobarColors.textSecondary,
-                  ),
-                ),
-              ),
-            ),
-            const SizedBox(height: 14),
-            const Text(
-              'Model',
-              style: TextStyle(
-                fontSize: 12.5,
-                fontWeight: FontWeight.w600,
-                color: KarobarColors.textSecondary,
-              ),
-            ),
-            const SizedBox(height: 6),
-            Wrap(
-              spacing: 8,
-              children: GeminiBusinessService.supportedModels.map((m) {
-                return ChoiceChip(
-                  label: Text(m),
-                  selected: _selectedModel == m,
-                  onSelected: (_) => setState(() => _selectedModel = m),
-                );
-              }).toList(),
-            ),
-          ],
-        ),
+      content: Wrap(
+        spacing: 8,
+        children: GeminiBusinessService.supportedModels.map((m) {
+          return ChoiceChip(
+            label: Text(m),
+            selected: _selectedModel == m,
+            onSelected: (_) => setState(() => _selectedModel = m),
+          );
+        }).toList(),
       ),
       actions: [
-        if (widget.chatCtrl.hasApiKey)
-          TextButton(
-            onPressed: () async {
-              await widget.chatCtrl.setApiKey('');
-              if (!context.mounted) return;
-              Navigator.of(context).pop(false);
-            },
-            child: const Text('Clear Key'),
-          ),
         TextButton(
-          onPressed: () => Navigator.of(context).pop(false),
+          onPressed: () => Navigator.of(context).pop(),
           child: const Text('Cancel'),
         ),
         FilledButton(
           onPressed: () async {
-            final entered = _keyCtrl.text.trim();
-            if (entered.isEmpty) return;
-            await widget.chatCtrl.setApiKey(entered);
             await widget.chatCtrl.setModel(_selectedModel);
             if (!context.mounted) return;
-            Navigator.of(context).pop(true);
+            Navigator.of(context).pop();
           },
-          child: const Text('Save Key'),
+          child: const Text('Apply'),
         ),
       ],
     );
